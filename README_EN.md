@@ -240,7 +240,7 @@ Team audit statistics use the team recorded when each log entry was written. Mov
 | **Bytecode Manipulation** | Javassist 3.30 |
 | **Build Tool** | Maven (multi-module) |
 | **Platform Runtime** | Java 17+ |
-| **Agent Runtimes** | Java Components, PHP 5.6+ Components |
+| **Agent Runtimes** | Java Components, PHP 5.6+ entry point (individual components may require newer versions) |
 
 ---
 
@@ -253,7 +253,7 @@ Team audit statistics use the team recorded when each log entry was written. Mov
 | **Memory** | 4 GB or more recommended |
 | **Disk Space** | At least 500 MB available |
 | **Browser** | Modern browsers: Chrome, Firefox, Edge, etc. |
-| **PHP Agent** | PHP 5.6+ on the target; PDO/ZipArchive and related extensions as required by the selected capabilities |
+| **PHP Agent** | PHP 5.6+ for the single-file entry point; PDO/ZipArchive and related extensions as required. The network probe component requires PHP 7.0+ |
 
 > No separate database installation needed: SQLite is embedded and auto-initialized on first launch.  
 > No separate frontend deployment needed: the web interface is bundled inside the JAR.
@@ -575,9 +575,11 @@ After entering a node, use the available tool modules:
 
 Bundled HTTP fingerprints cover Nacos, Shiro, Spring Boot Actuator, and GeoServer. The GeoServer rule requests `/geoserver/web/` and `/web/` to cover the default context, root deployments, and application prefixes in an input URL. A single response must provide HTTP 200, a GeoServer page title, and a GeoServer-specific Wicket resource marker. Response bodies are limited to 8 KiB; the rule does not infer an exact version or vulnerability status. New seeds are added to VFS on startup. Existing scans retain their rule snapshots, so start a new scan or supplemental component scan to use the new rule.
 
-Discovery distinguishes confirmed responses, unconfirmed probes, and explicit DNS/routing failures. Successful or refused TCP connections confirm a responding host; sampled timeouts mean unconfirmed, not offline. With host discovery enabled, only confirmed hosts proceed to port scanning; unconfirmed hosts and DNS/routing failures are skipped. Disabling host discovery scans input targets directly. Backlogged result pages are drained immediately and acknowledged after database commit; idle polling waits only when there is no backlog. Workflow failures stop active child tasks, and Java cancellation closes registered sockets. Java/PHP HTTP probes connect to the planned IP/port while retaining the application hostname for Host/TLS SNI, with separate header/body limits, chunk decoding, and bounded gzip decoding. UI throughput counts completed probes rather than hosts. Update node components and recreate scan tasks together. Java node artifacts remain single-class and Java 6 API compatible; HTTPS capabilities depend on the node JVM's TLS support.
+Discovery distinguishes confirmed responses, unconfirmed probes, and explicit DNS/routing failures. Successful or refused TCP connections confirm a responding host; sampled timeouts mean unconfirmed, not offline. With host discovery enabled, only confirmed hosts proceed to port scanning; unconfirmed hosts and DNS/routing failures are skipped. Disabling host discovery scans input targets directly. Backlogged result pages are drained immediately and acknowledged after database commit; idle polling waits only when there is no backlog. Workflow failures stop active child tasks, and Java cancellation closes registered sockets. Java/PHP HTTP probes connect to the planned IP/port, with separate header/body limits, chunk decoding, and bounded gzip decoding. The service summary describes the response at the IP and root path, not a specific virtual host. Fingerprint requests use the configured application hostname and path. UI throughput counts completed probes rather than hosts. Update node components and recreate scan tasks together. Java node artifacts remain single-class and Java 6 API compatible; HTTPS capabilities depend on the node JVM's TLS support.
 
-Logical discovery tasks do not apply business quotas to hosts, input entries, endpoint combinations, or reachability/fingerprint requests. The supplemental HTTP endpoint accepts 1–256 assets per request, and rule selection accepts at most 64 HTTP fingerprints per scan. More than 10,000 hosts and other advisory thresholds produce preview warnings only; they do not prevent starting or truncate targets. Execution still uses node batches of at most 1,024 targets with concurrency, timeout, and backpressure controls. Plans are still expanded in server memory, so reserve resources for large inputs; address ranges must remain representable by Java collection indices, and node protocol/rule format validation is unchanged.
+Preview and start share server-side planning limits. Targets and exclusions may expand to at most 131,072 addresses combined, counted before deduplication or filtering. Reachability and port plans may have at most 262,144 rows combined, counting port combinations before deduplication. Inputs exceeding either limit are rejected rather than truncated. Below the hard limits, 10,000 hosts and other advisory thresholds still produce preview warnings only. Execution still uses node batches of at most 1,024 targets. The supplemental HTTP endpoint accepts 1–256 assets per request and at most 64 HTTP fingerprint rules per scan.
+
+The PHP network probe component requires PHP 7.0+ syntax. Starting probe tasks is supported under the `cli` and `cli-server` SAPIs only. CGI, FPM, and other SAPIs receive an explicit unsupported response before task creation instead of succeeding initially and timing out waiting for a worker. This restriction is specific to the probe component.
 
 Discovery uses per-task, layered backpressure (`MiB = 1024²` bytes):
 

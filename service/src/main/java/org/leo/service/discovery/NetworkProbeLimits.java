@@ -18,7 +18,11 @@ public final class NetworkProbeLimits {
     public static final int NODE_MAX_TIMEOUT_MS = 300_000;
     public static final int NODE_MAX_READ_BYTES = 8192;
 
-    /** Task size thresholds are warnings only, never admission limits. */
+    /** Per-request expansion budgets; checked before allocating the corresponding rows. */
+    static final int MAX_EXPANDED_ADDRESSES = 131_072;
+    static final int MAX_PLANNED_ROWS = 262_144;
+
+    /** Preview warnings are independent of the hard expansion budgets. */
     public static final int WARN_TARGET_ITEMS = 256;
     public static final int WARN_EXCLUDE_ITEMS = 128;
     public static final int WARN_RESOLVED_HOSTS = 10_000;

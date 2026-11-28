@@ -63,7 +63,7 @@ jobs:
       - name: Prepare PHP test runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y php-cli php-sqlite3
+          sudo apt-get install -y php-cli php-cgi php-sqlite3
       - name: Verify release inputs and package
         run: |
           export JAVA8_HOME="${JAVA_HOME_8_X64:?Java 8 installation is required}"

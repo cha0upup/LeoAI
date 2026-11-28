@@ -204,6 +204,8 @@ public final class PhpScriptGeneratorProvider implements ScriptGeneratorProvider
         requirements.put("RegistryComponent", Map.of("functionsAnyOf", List.of("shell_exec", "exec")));
         requirements.put("FirewallComponent", Map.of("functionsAnyOf", List.of("shell_exec", "exec")));
         requirements.put("NetworkProbeComponent", Map.of(
+                "minVersion", "7.0",
+                "sapis", List.of("cli", "cli-server"),
                 "functions", List.of("stream_socket_client"),
                 "functionsAnyOf", List.of("shell_exec", "exec", "popen")));
         requirements.put("ProxyForwardComponent", common);

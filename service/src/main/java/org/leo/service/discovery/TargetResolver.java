@@ -48,11 +48,12 @@ public class TargetResolver {
         if (input == null || input.items() == null || input.items().isEmpty()) {
             throw new IllegalArgumentException("目标列表不能为空");
         }
+        ExpansionBudget budget = new ExpansionBudget();
         Set<String> excludeSet = new HashSet<>();
         if (input.exclude() != null) {
             for (String exclude : input.exclude()) {
                 if (exclude != null && !exclude.isBlank()) {
-                    for (ResolvedTarget target : parseTarget(exclude.trim())) excludeSet.add(target.ip());
+                    for (ResolvedTarget target : parseTarget(exclude.trim(), budget)) excludeSet.add(target.ip());
                 }
             }
         }
@@ -68,7 +69,7 @@ public class TargetResolver {
             }
 
             try {
-                List<ResolvedTarget> expanded = parseTarget(trimmed);
+                List<ResolvedTarget> expanded = parseTarget(trimmed, budget);
                 for (ResolvedTarget target : expanded) {
                     if (excludeSet.contains(target.ip())) {
                         continue;
@@ -95,43 +96,43 @@ public class TargetResolver {
     /**
      * 解析单个目标字符串。
      */
-    private List<ResolvedTarget> parseTarget(String target) {
+    private List<ResolvedTarget> parseTarget(String target, ExpansionBudget budget) {
         // URL
         String lowerTarget = target.toLowerCase(Locale.ROOT);
         if (lowerTarget.startsWith("http://") || lowerTarget.startsWith("https://")) {
-            return parseUrl(target);
+            return parseUrl(target, budget);
         }
 
         // CIDR
         Matcher cidrMatcher = CIDR_PATTERN.matcher(target);
         if (cidrMatcher.matches()) {
-            return parseCidr(cidrMatcher.group(1), Integer.parseInt(cidrMatcher.group(2)));
+            return parseCidr(cidrMatcher.group(1), Integer.parseInt(cidrMatcher.group(2)), budget);
         }
 
         // IP范围
         Matcher rangeMatcher = IP_RANGE_PATTERN.matcher(target);
         if (rangeMatcher.matches()) {
-            return parseIpRange(rangeMatcher.group(1), rangeMatcher.group(2));
+            return parseIpRange(rangeMatcher.group(1), rangeMatcher.group(2), budget);
         }
 
         // [IPv6]:port
         Matcher bracketedHostPortMatcher = BRACKETED_HOST_PORT_PATTERN.matcher(target);
         if (bracketedHostPortMatcher.matches()) {
             return parseHostPort(bracketedHostPortMatcher.group(1),
-                    Integer.parseInt(bracketedHostPortMatcher.group(2)));
+                    Integer.parseInt(bracketedHostPortMatcher.group(2)), budget);
         }
 
         // host:port (an unbracketed IPv6 address is treated as a host)
         Matcher hostPortMatcher = HOST_PORT_PATTERN.matcher(target);
         if (hostPortMatcher.matches() && target.indexOf(':') == target.lastIndexOf(':')) {
-            return parseHostPort(hostPortMatcher.group(1), Integer.parseInt(hostPortMatcher.group(2)));
+            return parseHostPort(hostPortMatcher.group(1), Integer.parseInt(hostPortMatcher.group(2)), budget);
         }
 
         // 纯IP或域名（无端口，需要结合端口策略）
-        return resolveHostTargets(target, null, "tcp", "manual", target);
+        return resolveHostTargets(target, null, "tcp", "manual", target, budget);
     }
 
-    private List<ResolvedTarget> parseUrl(String urlString) {
+    private List<ResolvedTarget> parseUrl(String urlString, ExpansionBudget budget) {
         try {
             URL url = new URL(urlString);
             String protocol = url.getProtocol().toLowerCase();
@@ -145,15 +146,15 @@ public class TargetResolver {
                 port = protocol.equals("https") ? 443 : 80;
             }
 
-            return resolveHostTargets(host, port, protocol, "url", urlString);
+            return resolveHostTargets(host, port, protocol, "url", urlString, budget);
         } catch (Exception e) {
             throw new IllegalArgumentException("URL 解析失败: " + e.getMessage(), e);
         }
     }
 
-    private List<ResolvedTarget> parseCidr(String network, int prefixLength) {
+    private List<ResolvedTarget> parseCidr(String network, int prefixLength, ExpansionBudget budget) {
         if (network.contains(":")) {
-            return parseIpv6Cidr(network, prefixLength);
+            return parseIpv6Cidr(network, prefixLength, budget);
         }
         if (prefixLength < 0 || prefixLength > 32) {
             throw new IllegalArgumentException("IPv4 CIDR 前缀长度必须在 0-32 之间");
@@ -163,10 +164,10 @@ public class TargetResolver {
         long mask = prefixLength == 0 ? 0L : (0xFFFFFFFFL << (32 - prefixLength)) & 0xFFFFFFFFL;
         networkLong &= mask;
         long hostCount = 1L << (32 - prefixLength);
-        return expandIpv4(networkLong, hostCount, "cidr", network + "/" + prefixLength);
+        return expandIpv4(networkLong, hostCount, "cidr", network + "/" + prefixLength, budget);
     }
 
-    private List<ResolvedTarget> parseIpv6Cidr(String network, int prefixLength) {
+    private List<ResolvedTarget> parseIpv6Cidr(String network, int prefixLength, ExpansionBudget budget) {
         if (prefixLength < 0 || prefixLength > 128) {
             throw new IllegalArgumentException("IPv6 CIDR 前缀长度必须在 0-128 之间");
         }
@@ -181,6 +182,7 @@ public class TargetResolver {
                 throw new IllegalArgumentException("IPv6 地址范围超出当前集合的索引容量");
             }
             int count = hostCount.intValue();
+            budget.reserve(count);
             String rawTarget = network + "/" + prefixLength;
             List<ResolvedTarget> results = new ArrayList<>(Math.min(count, 4096));
             for (int index = 0; index < count; index++) {
@@ -194,20 +196,22 @@ public class TargetResolver {
         }
     }
 
-    private List<ResolvedTarget> parseIpRange(String startIp, String endIp) {
+    private List<ResolvedTarget> parseIpRange(String startIp, String endIp, ExpansionBudget budget) {
         long start = ipToLong(startIp);
         long end = ipToLong(endIp);
 
         if (end < start) {
             throw new IllegalArgumentException("IP 范围结束地址小于起始地址");
         }
-        return expandIpv4(start, end - start + 1L, "range", startIp + "-" + endIp);
+        return expandIpv4(start, end - start + 1L, "range", startIp + "-" + endIp, budget);
     }
 
-    private List<ResolvedTarget> expandIpv4(long start, long count, String source, String rawTarget) {
+    private List<ResolvedTarget> expandIpv4(long start, long count, String source, String rawTarget,
+                                             ExpansionBudget budget) {
         if (count > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("IPv4 地址范围超出当前集合的索引容量");
         }
+        budget.reserve(count);
         List<ResolvedTarget> results = new ArrayList<>((int) Math.min(count, 4096));
         for (long offset = 0; offset < count; offset++) {
             String ip = longToIp(start + offset);
@@ -216,23 +220,36 @@ public class TargetResolver {
         return results;
     }
 
-    private List<ResolvedTarget> parseHostPort(String host, int port) {
+    private List<ResolvedTarget> parseHostPort(String host, int port, ExpansionBudget budget) {
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException("端口必须在 1-65535 之间");
         }
 
-        return resolveHostTargets(host, port, "tcp", "manual", host + ":" + port);
+        return resolveHostTargets(host, port, "tcp", "manual", host + ":" + port, budget);
     }
 
     private List<ResolvedTarget> resolveHostTargets(String host, Integer port, String protocol,
-                                                   String source, String rawTarget) {
+                                                   String source, String rawTarget, ExpansionBudget budget) {
         List<String> ips = resolveHost(host);
+        budget.reserve(ips.size());
         String targetId = UUID.nameUUIDFromBytes(rawTarget.getBytes(StandardCharsets.UTF_8)).toString();
         List<ResolvedTarget> results = new ArrayList<>(ips.size());
         for (String ip : ips) {
             results.add(new ResolvedTarget(targetId, host, ip, port, protocol, source, rawTarget));
         }
         return results;
+    }
+
+    private static final class ExpansionBudget {
+        private long remaining = NetworkProbeLimits.MAX_EXPANDED_ADDRESSES;
+
+        void reserve(long count) {
+            if (count > remaining) {
+                throw new IllegalArgumentException("目标与排除项的累计地址展开量超过上限 "
+                        + NetworkProbeLimits.MAX_EXPANDED_ADDRESSES + "，请缩小范围");
+            }
+            remaining -= count;
+        }
     }
 
     /**

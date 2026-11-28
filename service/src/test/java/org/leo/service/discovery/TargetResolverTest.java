@@ -87,10 +87,28 @@ class TargetResolverTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"198.18.0.0/15", "198.18.0.0-198.19.255.255", "2001:db8::/111"})
-    void resolvesMoreThanOneHundredThousandAddressesWithoutATaskQuota(String input) {
+    void resolvesAddressesAtTheExpansionLimit(String input) {
         var targets = resolver.resolve(new TargetInput(List.of(input), List.of()));
         assertEquals(131072, targets.size());
         assertFalse(targets.get(targets.size() - 1).ip().isBlank());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"198.16.0.0/14", "198.16.0.0-198.19.255.255", "2001:db8::/110"})
+    void rejectsOverBudgetRangesInTargetsAndExclusions(String input) {
+        var oversizedTarget = assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(new TargetInput(List.of(input), List.of())));
+        assertTrue(oversizedTarget.getMessage().contains("累计地址展开量超过上限"));
+        var oversizedExclusion = assertThrows(IllegalArgumentException.class,
+                () -> resolver.resolve(new TargetInput(List.of("192.0.2.1"), List.of(input))));
+        assertTrue(oversizedExclusion.getMessage().contains("累计地址展开量超过上限"));
+    }
+
+    @Test
+    void targetsAndExclusionsSpendTheSameBudgetBeforeFiltering() {
+        var error = assertThrows(IllegalArgumentException.class, () -> resolver.resolve(
+                new TargetInput(List.of("198.18.0.1"), List.of("198.18.0.0/15"))));
+        assertTrue(error.getMessage().contains("累计地址展开量超过上限"));
     }
 
     @Test

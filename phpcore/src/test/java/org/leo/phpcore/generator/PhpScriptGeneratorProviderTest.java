@@ -102,8 +102,10 @@ class PhpScriptGeneratorProviderTest {
                 ((Map<?, ?>) componentRequirements.get("DecompressComponent")).get("classes"));
         assertEquals(List.of("shell_exec", "exec"),
                 ((Map<?, ?>) componentRequirements.get("ProcessComponent")).get("functionsAnyOf"));
-        assertEquals(List.of("stream_socket_client"),
-                ((Map<?, ?>) componentRequirements.get("NetworkProbeComponent")).get("functions"));
+        Map<?, ?> networkProbeRequirements = (Map<?, ?>) componentRequirements.get("NetworkProbeComponent");
+        assertEquals(List.of("stream_socket_client"), networkProbeRequirements.get("functions"));
+        assertEquals("7.0", networkProbeRequirements.get("minVersion"));
+        assertEquals(List.of("cli", "cli-server"), networkProbeRequirements.get("sapis"));
         assertEquals(List.of(), artifact.getMetadata().get("bundledComponents"));
         Map<?, ?> requirements = (Map<?, ?>) artifact.getMetadata().get("requirements");
         assertTrue(((List<?>) requirements.get("extensions")).containsAll(List.of("openssl", "zlib")));

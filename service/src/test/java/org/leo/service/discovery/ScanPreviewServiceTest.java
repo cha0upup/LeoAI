@@ -155,6 +155,35 @@ class ScanPreviewServiceTest {
         assertEquals(List.of(failure.getMessage()), service.preview(invalid).errors());
         assertNull(service.preview(null).preview());
     }
+
+    @Test
+    void previewAndExecutionRejectOversizedPortPlansEvenBeforeDeduplication() {
+        var scan = new ScanConfig("large plan", new TargetInput(List.of(
+                "192.0.2.0/30", "http://192.0.2.1/a", "http://192.0.2.1/b", "http://192.0.2.1/c",
+                "http://192.0.2.1/d", "http://192.0.2.1/e"), List.of()),
+                new PortPolicy("custom", List.of("1-65535"), List.of(), List.of()),
+                null, null, List.of("PORT_SCAN"));
+
+        assertPlanLimitInPreviewAndExecution(scan);
+    }
+
+    @Test
+    void combinedPortAndReachabilityPlanSharesTheSameLimit() {
+        var scan = new ScanConfig("combined plan", new TargetInput(List.of("192.0.2.0/30"), List.of()),
+                new PortPolicy("custom", List.of("1-65535"), List.of(), List.of()),
+                null, null, List.of("REACHABILITY", "PORT_SCAN"));
+
+        assertPlanLimitInPreviewAndExecution(scan);
+    }
+
+    private void assertPlanLimitInPreviewAndExecution(ScanConfig scan) {
+        var error = assertThrows(IllegalArgumentException.class, () -> planner.plan(scan));
+        assertTrue(error.getMessage().contains("计划行数超过上限"));
+        var preview = service.preview(scan);
+        assertNull(preview.preview());
+        assertEquals(List.of(error.getMessage()), preview.errors());
+    }
+
     @Test
     void reachabilityOnlyIgnoresPortPolicyAndDoesNotExpandPortScanTargets() {
         ScanConfig scan = new ScanConfig("alive", new TargetInput(List.of("192.0.2.0/24"), List.of()),
@@ -195,7 +224,7 @@ class ScanPreviewServiceTest {
     }
 
     @Test
-    void skippingDiscoveryAcceptsLargePortWorkWithWarningsOnly() {
+    void skippingDiscoveryAcceptsLargePortWorkWithinTheLimit() {
         List<String> endpoints = java.util.stream.IntStream.rangeClosed(1, 40)
                 .mapToObj(port -> "127.0.0.1:" + port).toList();
         ScanConfig scan = new ScanConfig("ports", new TargetInput(endpoints, List.of()),
@@ -216,7 +245,7 @@ class ScanPreviewServiceTest {
     }
 
     @Test
-    void moreThanTenThousandHostsAndOneHundredThousandDiscoveryProbesAreAdvisoryOnly() {
+    void advisoryThresholdsStillWarnBelowTheHardLimit() {
         var scan = new ScanConfig("large hosts", new TargetInput(List.of("198.18.0.0/18"), List.of()),
                 new PortPolicy("custom", List.of(), List.of(80), List.of()),
                 null, null, List.of("REACHABILITY", "PORT_SCAN"));

@@ -33,10 +33,6 @@ public class ScanPlanService {
             throw new IllegalArgumentException("scan.targets不能为空");
         }
         List<ScanStage> stages = ScanStage.resolve(scan.stages());
-        List<Map<String, Object>> fingerprintRules = stages.contains(ScanStage.FINGERPRINT)
-                ? analysisService.snapshotRules(scan.fingerprint() == null ? Map.of() : Map.of(
-                    "ids", scan.fingerprint().ids() == null ? List.of() : scan.fingerprint().ids(),
-                    "tags", scan.fingerprint().tags() == null ? List.of() : scan.fingerprint().tags())) : List.of();
         boolean scanPorts = stages.contains(ScanStage.PORT_SCAN);
         boolean discoverHosts = stages.contains(ScanStage.REACHABILITY);
         var execution = scan.execution();
@@ -49,23 +45,31 @@ public class ScanPlanService {
         List<Integer> policyPorts = scanPorts ? portPolicyResolver.resolve(scan.portPolicy()) : List.of();
         Set<String> hosts = new LinkedHashSet<>();
         Map<String, Set<Integer>> explicitByHost = new LinkedHashMap<>();
+        long plannedRows = 0;
         for (ResolvedTarget target : resolved) {
+            if (scanPorts) {
+                // Count before deduplication to bound both plan size and the work to build it.
+                plannedRows += target.port() == null ? policyPorts.size() : 1;
+                checkPlanSize(plannedRows);
+            }
             hosts.add(target.ip());
             if (discoverHosts && target.port() != null) {
                 explicitByHost.computeIfAbsent(target.ip(), ignored -> new LinkedHashSet<>()).add(target.port());
             }
         }
+        for (String host : discoverHosts ? hosts : Set.<String>of()) {
+            int count = discoveryPorts(explicitByHost.getOrDefault(host, Set.of())).size();
+            plannedRows += count;
+            checkPlanSize(plannedRows);
+        }
+        List<Map<String, Object>> fingerprintRules = stages.contains(ScanStage.FINGERPRINT)
+                ? analysisService.snapshotRules(scan.fingerprint() == null ? Map.of() : Map.of(
+                    "ids", scan.fingerprint().ids() == null ? List.of() : scan.fingerprint().ids(),
+                    "tags", scan.fingerprint().tags() == null ? List.of() : scan.fingerprint().tags())) : List.of();
         List<Map<String, Object>> reachability = new ArrayList<>();
         for (String host : discoverHosts ? hosts : Set.<String>of()) {
             Set<Integer> explicit = explicitByHost.getOrDefault(host, Set.of());
-            // Bound explicitly supplied discovery ports independently of the full port-scan policy.
-            if (explicit.size() > NetworkProbeLimits.MAX_REACHABILITY_PROBES_PER_HOST) {
-                throw new IllegalArgumentException("单台主机的探活端口不能超过"
-                        + NetworkProbeLimits.MAX_REACHABILITY_PROBES_PER_HOST + "个");
-            }
-            // An explicit endpoint takes precedence over generic host discovery, even for mixed inputs.
-            Collection<Integer> probes = explicit.isEmpty() ? NetworkProbeLimits.DEFAULT_REACHABILITY_PORTS : explicit;
-            for (Integer port : probes) {
+            for (Integer port : discoveryPorts(explicit)) {
                 Map<String, Object> probe = new LinkedHashMap<>(endpoint(host, port));
                 probe.put("explicitPort", !explicit.isEmpty());
                 reachability.add(probe);
@@ -96,6 +100,22 @@ public class ScanPlanService {
         }
         return new ScanPlan(scan.name() == null ? "" : scan.name().trim(), scan.targets().items().size(),
                 hosts, ports, endpoints.values(), reachability, workers, timeout, stages, fingerprintRules);
+    }
+
+    private static Collection<Integer> discoveryPorts(Set<Integer> explicit) {
+        if (explicit.size() > NetworkProbeLimits.MAX_REACHABILITY_PROBES_PER_HOST) {
+            throw new IllegalArgumentException("单台主机的探活端口不能超过"
+                    + NetworkProbeLimits.MAX_REACHABILITY_PROBES_PER_HOST + "个");
+        }
+        // An explicit endpoint takes precedence over generic host discovery, even for mixed inputs.
+        return explicit.isEmpty() ? NetworkProbeLimits.DEFAULT_REACHABILITY_PORTS : explicit;
+    }
+
+    private static void checkPlanSize(long plannedRows) {
+        if (plannedRows > NetworkProbeLimits.MAX_PLANNED_ROWS) {
+            throw new IllegalArgumentException("探活与端口组合的计划行数超过上限 "
+                    + NetworkProbeLimits.MAX_PLANNED_ROWS + "，请缩小目标或端口范围");
+        }
     }
 
     private static Map<String, Object> endpoint(String host, int port) {

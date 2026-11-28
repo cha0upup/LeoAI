@@ -870,8 +870,14 @@ $handle = static function ($action, $params) use ($get, $base, $path, $stateName
 };
 return ['id' => 'NetworkProbeComponent', 'version' => '1.3.0',
     'handle' => static function ($action, $params) use ($handle, $pump, $read, $poolFile, $processLimit, $path, $releaseState) {
+        // The worker only accepts CLI and the launcher reuses PHP_BINARY.
+        // Reject unsupported SAPIs before admitting or scheduling a task.
+        $supportsWorkerRuntime = PHP_SAPI === 'cli' || PHP_SAPI === 'cli-server';
+        if ($action === 'startTask' && !$supportsWorkerRuntime) {
+            return ['code' => 501, 'msg' => 'Network probe workers are not supported under PHP SAPI ' . PHP_SAPI];
+        }
         $result = $handle($action, $params);
-        if (!$pump()) {
+        if ($supportsWorkerRuntime && !$pump()) {
             if ($action === 'startTask' && isset($result['taskId'])) $releaseState($path($result['taskId']), false);
             return ['code' => 500, 'msg' => 'process scheduler unavailable'];
         }
