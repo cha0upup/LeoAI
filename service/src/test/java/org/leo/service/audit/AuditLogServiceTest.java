@@ -2,14 +2,14 @@ package org.leo.service.audit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.leo.core.entity.AuditLogQuery;
 import org.leo.dao.mapper.AuditLogMapper;
+import org.leo.dao.mapper.AuditLogMapper.DailyCount;
 import org.mockito.ArgumentCaptor;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -42,34 +42,44 @@ class AuditLogServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {1, 3})
-    void trendQueriesWholeCalendarDaysAndFillsMissingCounts(int days) {
+    @CsvSource({"0, 7", "1, 1", "3, 3", "120, 90"})
+    void operationAndTrendStatisticsShareTheCalendarWindow(int days, int expectedDays) {
         when(mapper.countAuditLogsByDay(anyString(), anyString())).thenAnswer(call -> {
             String startTime = call.getArgument(0);
-            return List.of(Map.of("day", startTime.substring(0, 10), "count", 2L));
+            return List.of(new DailyCount(startTime.substring(0, 10), 2L));
         });
 
-        var trend = logs.getTrendStatistics(days);
+        var today = LocalDate.of(2026, 1, 2);
+        List<Map<String, Object>> trend;
+        try (var clock = mockStatic(LocalDate.class, CALLS_REAL_METHODS)) {
+            clock.when(LocalDate::now).thenReturn(today);
+            trend = logs.getTrendStatistics(days);
+            logs.getOperationStatistics(days);
+        }
 
-        assertEquals(days, trend.size());
-        LocalDate start = LocalDate.parse((String) trend.get(0).get("day"));
-        verify(mapper).countAuditLogsByDay(start + " 00:00:00", start.plusDays(days) + " 00:00:00");
-        for (int i = 0; i < days; i++) {
+        assertEquals(expectedDays, trend.size());
+        LocalDate start = today.minusDays(expectedDays - 1L);
+        String startTime = start + " 00:00:00";
+        String endTime = today.plusDays(1) + " 00:00:00";
+        verify(mapper).countAuditLogsByDay(startTime, endTime);
+        verify(mapper).countAuditLogsByOperationType(startTime, endTime);
+        for (int i = 0; i < expectedDays; i++) {
             assertEquals(start.plusDays(i).toString(), trend.get(i).get("day"));
             assertEquals(i == 0 ? 2 : 0, trend.get(i).get("count"));
         }
     }
 
     @ParameterizedTest
-    @NullSource
-    @ValueSource(ints = 0)
-    void cleanupDefaultsToThirtyLocalDays(Integer days) {
-        var applicationNow = LocalDateTime.of(2026, 10, 31, 12, 0);
-        try (var clock = mockStatic(LocalDateTime.class, CALLS_REAL_METHODS)) {
-            clock.when(LocalDateTime::now).thenReturn(applicationNow);
-            logs.deleteOldAuditLogs(days);
-        }
-        verify(mapper).deleteOldAuditLogs("2026-10-01 12:00:00");
+    @ValueSource(ints = {0, -1})
+    void rejectsNonPositiveRetentionWithoutDeletingLogs(int days) {
+        assertThrows(IllegalArgumentException.class, () -> logs.deleteOldAuditLogs(days));
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void veryLongRetentionDoesNotDeleteLogs() {
+        assertEquals(0, logs.deleteOldAuditLogs(Integer.MAX_VALUE));
+        verifyNoInteractions(mapper);
     }
 
     @Test

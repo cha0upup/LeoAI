@@ -2,18 +2,12 @@ package org.leo.service.user;
 
 import org.leo.core.entity.User;
 
-import java.util.Locale;
-import java.util.Set;
-
 import static org.leo.service.user.UserService.PRIVILEGE_ADMIN;
 import static org.leo.service.user.UserService.PRIVILEGE_LEADER;
 import static org.leo.service.user.UserService.PRIVILEGE_NORMAL;
 
 /** Shared account-field conventions for web and AI administration. */
 public final class UserAccountPolicy {
-
-    private static final Set<String> DISABLED_STATUSES =
-            Set.of("0", "inactive", "disabled", "disable", "false");
 
     private UserAccountPolicy() {
     }
@@ -24,12 +18,14 @@ public final class UserAccountPolicy {
         return PRIVILEGE_NORMAL;
     }
 
-    public static int normalizeStatus(Object status, Integer fallback) {
-        if (status instanceof Number number) return number.intValue() == 0 ? 0 : 1;
-        if (status instanceof Boolean bool) return bool ? 1 : 0;
-        String value = status == null ? "" : status.toString().trim();
-        if (value.isEmpty()) return fallback != null ? fallback : 1;
-        return DISABLED_STATUSES.contains(value.toLowerCase(Locale.ROOT)) ? 0 : 1;
+    public static boolean isValidStatus(int status) {
+        return status == 0 || status == 1;
+    }
+
+    public static int normalizeStatus(Integer status, Integer fallback) {
+        if (status == null) return fallback != null ? fallback : 1;
+        if (!isValidStatus(status)) throw new IllegalArgumentException("status 仅接受整数 0 或 1");
+        return status;
     }
 
     public static boolean isBuiltInAdmin(User user) {

@@ -26,7 +26,7 @@ public interface UserMapper {
 
     String WITHOUT_TEAM = """
             FROM users
-            WHERE team_id IS NULL OR trim(team_id, #{whitespace}) = ''
+            WHERE team_id IS NULL
             ORDER BY rowid
             """;
 
@@ -46,10 +46,10 @@ public interface UserMapper {
     List<User> getAllUsers();
 
     @Select("SELECT " + USER_LIST_COLUMNS + WITHOUT_TEAM)
-    List<User> findUsersWithoutTeam(@Param("whitespace") String whitespace);
+    List<User> findUsersWithoutTeam();
 
     @Select("SELECT user_id, user_name " + WITHOUT_TEAM)
-    List<UserOption> findUserOptionsWithoutTeam(@Param("whitespace") String whitespace);
+    List<UserOption> findUserOptionsWithoutTeam();
 
     @Select("SELECT user_id, user_name FROM users WHERE status = 1 ORDER BY user_name COLLATE NOCASE, user_id")
     List<UserOption> findEnabledUserOptions();
@@ -86,6 +86,9 @@ public interface UserMapper {
                 password_change_required=COALESCE(#{user.passwordChangeRequired}, 0), update_time=#{timestamp},
                 team_id=#{user.teamId}, remark=#{user.remark}, account_revision=account_revision + 1
             WHERE user_id=#{user.userId} AND account_revision=#{user.accountRevision}
+              AND (users.team_id IS #{user.teamId} OR NOT EXISTS (
+                  SELECT 1 FROM teams WHERE leader_id=#{user.userId} AND team_id IS NOT #{user.teamId}
+              ))
             """)
     boolean updateUserById(@Param("user") User user, @Param("timestamp") String timestamp);
 

@@ -43,6 +43,7 @@ public class LoginController {
     private static final int MAX_EMAIL_LENGTH = 100;
     private static final int MAX_PHONE_LENGTH = 20;
     private static final int MAX_REMARK_LENGTH = 500;
+    private static final String ACCOUNT_CONFLICT_MESSAGE = "账号信息已变化，请刷新后重试";
     private static final Pattern EMAIL_PATTERN =
             Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
@@ -160,25 +161,23 @@ public class LoginController {
             throw ApiException.badRequest("请先读取个人资料，并在保存时提交有效的 accountRevision");
         }
         if (revision != verifiedUser.getAccountRevision()) {
-            throw ApiException.conflict("账号信息已变化，请刷新后重试");
+            throw ApiException.conflict(ACCOUNT_CONFLICT_MESSAGE);
         }
 
-        String email = normalizeOptional(body.email());
-        String phone = normalizeOptional(body.phone());
-        String remark = normalizeOptional(body.remark());
-        validateLength(email, MAX_EMAIL_LENGTH, "邮箱");
-        validateLength(phone, MAX_PHONE_LENGTH, "手机号");
-        validateLength(remark, MAX_REMARK_LENGTH, "备注");
+        String email = normalizeProfileField(body.email(), MAX_EMAIL_LENGTH, "邮箱");
+        String phone = normalizeProfileField(body.phone(), MAX_PHONE_LENGTH, "手机号");
+        String remark = normalizeProfileField(body.remark(), MAX_REMARK_LENGTH, "备注");
         if (email != null && !EMAIL_PATTERN.matcher(email).matches()) {
             throw ApiException.badRequest("邮箱格式不正确");
         }
 
+        // 写入时仍需核对账号版本，避免覆盖校验后发生的修改。
         User user = userService.updateProfile(verifiedUser, email, phone, remark);
         if (user == null) {
-            throw ApiException.conflict("账号信息已变化，请刷新后重试");
+            throw ApiException.conflict(ACCOUNT_CONFLICT_MESSAGE);
         }
 
-        // Profile changes do not replace the authenticated credential in the session.
+        // 资料更新不替换会话中的登录凭据。
         logger.info("个人资料更新成功，userId: {}", user.getUserId());
         return ApiResponse.success(profileView(user));
     }
@@ -204,7 +203,7 @@ public class LoginController {
         user.setPassword(PasswordUtil.hash(newPassword));
         user.setPasswordChangeRequired(0);
         if (!userService.updateUser(user)) {
-            throw ApiException.conflict("账号信息已变化，请刷新后重试");
+            throw ApiException.conflict(ACCOUNT_CONFLICT_MESSAGE);
         }
 
         // 更新 Session 中的用户信息
@@ -237,16 +236,13 @@ public class LoginController {
         return data;
     }
 
-    private String normalizeOptional(String value) {
+    private static String normalizeProfileField(String value, int maxLength, String label) {
         if (value == null) return null;
         String normalized = value.trim();
-        return normalized.isEmpty() ? null : normalized;
-    }
-
-    private void validateLength(String value, int maxLength, String label) {
-        if (value != null && value.length() > maxLength) {
+        if (normalized.length() > maxLength) {
             throw ApiException.badRequest(label + "不能超过 " + maxLength + " 个字符");
         }
+        return normalized.isEmpty() ? null : normalized;
     }
 
     record LoginRequest(String username, String password) {}

@@ -10,7 +10,7 @@ public final class ProjectDtos {
     /** 入口节点数按项目归属关系计；缓存会话数包含在活动会话数内。 */
     public record ProjectSummary(Project project, int entryNodeCount,
                                  int activeSessionCount, int cacheSessionCount, boolean manageable,
-                                 boolean contentEditable) {}
+                                 boolean contentEditable, String projectRevision) {}
 
     public record ProjectIdRequest(String projectId) {}
 

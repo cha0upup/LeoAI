@@ -117,7 +117,8 @@ class PasswordRoundTripIntegrationTest {
         String updated = " " + password + "-updated\t";
         if (ai) assertEquals(true, tools.updateUser(userId, null, updated, null, null, null, null, null, null).get("success"));
         else mvc.perform(body("/platform/admin/users/update",
-                            Map.of("userId", userId, "password", updated)).session(adminSession))
+                            Map.of("userId", userId, "password", updated,
+                                    "accountRevision", users.getUserById(userId).getAccountRevision())).session(adminSession))
                     .andExpect(status().isOk());
         MockHttpSession memberSession = assertLogin("member", updated);
 
@@ -150,13 +151,18 @@ class PasswordRoundTripIntegrationTest {
     void emptyOptionalPasswordKeepsTheHashWhileBlankPasswordIsRejected() throws Exception {
         createUser("current-fixture-password", false);
         User member = users.getUserByName("member");
+        String userId = member.getUserId();
         mvc.perform(body("/platform/admin/users/update",
-                        Map.of("userId", member.getUserId(), "password", "")).session(adminSession))
+                        Map.of("userId", userId, "password", "", "accountRevision", member.getAccountRevision()))
+                        .session(adminSession))
                 .andExpect(status().isOk());
-        assertEquals(member.getPassword(), users.getUserById(member.getUserId()).getPassword());
+        User current = users.getUserById(userId);
+        assertEquals(member.getPassword(), current.getPassword());
         mvc.perform(body("/platform/admin/users/update",
-                        Map.of("userId", member.getUserId(), "password", " \t ")).session(adminSession))
-                .andExpect(status().isBadRequest());
+                        Map.of("userId", userId, "password", " \t ", "accountRevision", current.getAccountRevision()))
+                        .session(adminSession))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.msg").value("密码不能为空"));
         mvc.perform(body("/platform/admin/users/reset-password",
                         Map.of("userId", member.getUserId(), "newPassword", " \t ")).session(adminSession))
                 .andExpect(status().isBadRequest());
@@ -222,7 +228,7 @@ class PasswordRoundTripIntegrationTest {
         mvc.perform(body(path, Map.of("accountRevision", revision, "email", "latest@example.test"))
                         .session(adminSession))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.accountRevision").value(revision + 1));
-        mvc.perform(body(path, Map.of("accountRevision", revision, "remark", "Stale draft"))
+        mvc.perform(body(path, Map.of("accountRevision", revision, "remark", "Stale draft", "email", "invalid-email"))
                         .session(adminSession))
                 .andExpect(status().isConflict());
         mvc.perform(body(path, Map.of("remark", "Draft without a revision")).session(adminSession))
@@ -263,6 +269,11 @@ class PasswordRoundTripIntegrationTest {
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.msg").value("邮箱格式不正确"));
         mvc.perform(body(path, Map.of("email", "x".repeat(101), "accountRevision", revision)).session(adminSession))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.msg").value("邮箱不能超过 100 个字符"));
+        mvc.perform(body(path, Map.of("email", "invalid-email", "phone", "1".repeat(21), "accountRevision", revision))
+                        .session(adminSession))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.msg").value("手机号不能超过 20 个字符"));
+        mvc.perform(body(path, Map.of("remark", "x".repeat(501), "accountRevision", revision)).session(adminSession))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.msg").value("备注不能超过 500 个字符"));
 
         mvc.perform(body(path, Map.of("email", " example@example.test ", "phone", " 13800138000 ", "remark", "  ",
                         "accountRevision", revision))

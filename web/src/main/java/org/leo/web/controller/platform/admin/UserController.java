@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 import static org.leo.service.user.UserAccountPolicy.isBuiltInAdmin;
+import static org.leo.service.user.UserAccountPolicy.isValidStatus;
 import static org.leo.service.user.UserAccountPolicy.normalizePrivilege;
 import static org.leo.service.user.UserAccountPolicy.normalizeStatus;
 
@@ -45,6 +46,7 @@ public class UserController {
     private static final int MAX_USERNAME_LENGTH = 100;
     private static final int MAX_EMAIL_LENGTH = 100;
     private static final int MAX_PHONE_LENGTH = 20;
+    private static final String INVALID_STATUS_MESSAGE = "status 仅接受整数 0 或 1";
 
     private final UserService userService;
     private final PasswordPolicy passwordPolicy;
@@ -75,7 +77,7 @@ public class UserController {
         } else {
             users = List.of(caller);
         }
-        return ApiResponse.success(sanitize(users));
+        return ApiResponse.success(directoryEntries(users));
     }
 
     /**
@@ -109,7 +111,7 @@ public class UserController {
         public String password;
         public String privilege;
         public String teamId;
-        public Integer status;
+        public Object status;
         public String email;
         public String phone;
         public String remark;
@@ -143,6 +145,7 @@ public class UserController {
         if (exceeds(input.phone, MAX_PHONE_LENGTH)) {
             return ApiResponse.badRequest("手机号不能超过 " + MAX_PHONE_LENGTH + " 个字符");
         }
+        if (isInvalidStatus(input.status)) return ApiResponse.badRequest(INVALID_STATUS_MESSAGE);
 
         // 确定目标角色
         String targetPrivilege = normalizePrivilege(input.privilege);
@@ -165,7 +168,7 @@ public class UserController {
         user.setPrivilege(targetPrivilege);
         user.setTeamId(targetTeamId);
         user.setPassword(PasswordUtil.hash(input.password));
-        user.setStatus(normalizeStatus(input.status, 1));
+        user.setStatus(normalizeStatus((Integer) input.status, 1));
         user.setEmail(input.email);
         user.setPhone(input.phone);
         user.setRemark(input.remark);
@@ -180,7 +183,7 @@ public class UserController {
     /**
      * 更新用户信息。
      * admin 可更新任意非 admin 用户；leader 只能更新自己团队内的 normal 用户。
-     * userId 必填；password 不为空时使用带盐 PBKDF2 存储。
+     * userId 和 accountRevision 必填；password 不为空时使用带盐 PBKDF2 存储。
      */
     @RequestMapping(value = "/users/update", method = RequestMethod.POST)
     public HashMap<String, Object> updateUser(HttpServletRequest request,
@@ -198,6 +201,9 @@ public class UserController {
         if (targetIsBuiltInAdmin && !UserService.PRIVILEGE_ADMIN.equals(caller.getPrivilege())) {
             return ApiResponse.forbidden("无权修改admin用户");
         }
+        boolean hasTeamId = params.containsKey("teamId");
+        String newTeamId = normalizeNullableId(getString(params, "teamId"));
+        boolean changingTeam = hasTeamId && !Objects.equals(newTeamId, normalizeNullableId(target.getTeamId()));
 
         // 权限检查：leader 只能改自己团队的 normal 用户
         if (UserService.PRIVILEGE_LEADER.equals(caller.getPrivilege())) {
@@ -207,13 +213,24 @@ public class UserController {
             if (!sameTeam(caller, target)) {
                 return ApiResponse.forbidden("只能修改本团队成员");
             }
-            if (params.containsKey("teamId") && !Objects.equals(
-                    normalizeNullableId(getString(params, "teamId")), normalizeNullableId(target.getTeamId()))) {
+            if (changingTeam) {
                 return ApiResponse.forbidden("成员团队调动仅限管理员操作");
             }
         } else if (!UserService.PRIVILEGE_ADMIN.equals(caller.getPrivilege())) {
             return ApiResponse.forbidden("无权修改用户");
         }
+
+        Object revision = params.get("accountRevision");
+        long expectedRevision = revision instanceof Integer || revision instanceof Long
+                ? ((Number) revision).longValue() : -1;
+        if (expectedRevision < 0) {
+            return ApiResponse.badRequest("请提交有效的 accountRevision（非负整数）");
+        }
+        if (expectedRevision != target.getAccountRevision()) {
+            return ApiResponse.conflict("账号信息已变化，请核对最新资料后重新打开编辑");
+        }
+        Object status = params.get("status");
+        if (isInvalidStatus(status)) return ApiResponse.badRequest(INVALID_STATUS_MESSAGE);
 
         // 字段更新
         String newName = getString(params, "userName");
@@ -245,9 +262,7 @@ public class UserController {
             target.setPrivilege(normalizedPrivilege);
         }
 
-        Object statusObj = params.get("status");
-        if (statusObj != null) {
-            Integer nextStatus = normalizeStatus(statusObj, target.getStatus());
+        if (status instanceof Integer nextStatus) {
             if (targetIsBuiltInAdmin && nextStatus == 0) {
                 return ApiResponse.forbidden("admin用户为系统内置账户，禁止禁用");
             }
@@ -256,20 +271,21 @@ public class UserController {
             target.setStatus(1);
         }
 
-        String newTeamId = getString(params, "teamId");
-        if (params.containsKey("teamId")) {
-            String normalizedTeamId = normalizeNullableId(newTeamId);
-            if (targetIsBuiltInAdmin && !Objects.equals(normalizedTeamId, normalizeNullableId(target.getTeamId()))) {
+        if (hasTeamId) {
+            if (targetIsBuiltInAdmin && changingTeam) {
                 return ApiResponse.forbidden("admin用户为系统内置账户，禁止修改所属团队");
             }
-            target.setTeamId(normalizedTeamId);
+            target.setTeamId(newTeamId);
         }
 
         String remark = getString(params, "remark");
         if (params.containsKey("remark")) target.setRemark(remark);
 
         boolean ok = userService.updateUser(target);
-        return ok ? ApiResponse.success() : ApiResponse.conflict("账号信息已变化，请刷新后重试");
+        if (ok) return ApiResponse.success();
+        return ApiResponse.conflict(changingTeam
+                ? "账号信息已变化或仍担任队长，请刷新账号；若仍是队长，请先交接"
+                : "账号信息已变化，请刷新后重试");
     }
 
     /**
@@ -345,9 +361,13 @@ public class UserController {
 
     // ── 私有工具 ─────────────────────────────────────────────────────────────────
 
-    private List<Map<String, Object>> sanitize(List<User> users) {
+    private List<Map<String, Object>> directoryEntries(List<User> users) {
         if (users == null) return List.of();
-        return users.stream().filter(Objects::nonNull).map(UserViews::profile).toList();
+        return users.stream().filter(Objects::nonNull).map(user -> {
+            var row = UserViews.profile(user);
+            row.put("accountRevision", user.getAccountRevision());
+            return row;
+        }).toList();
     }
 
     private String getString(HashMap<String, Object> params, String key) {
@@ -362,6 +382,10 @@ public class UserController {
 
     private boolean exceeds(String value, int maxLength) {
         return value != null && value.length() > maxLength;
+    }
+
+    private static boolean isInvalidStatus(Object status) {
+        return status != null && (!(status instanceof Integer value) || !isValidStatus(value));
     }
 
     private String normalizeNullableId(String value) {

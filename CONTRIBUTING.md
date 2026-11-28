@@ -72,15 +72,19 @@
 - 参数校验失败保留业务提示；审计请求遇到意外错误时返回 HTTP 500、操作提示及 `traceId`，内部异常详情只进入服务端日志。
 - `GET /platform/admin/audit-logs/statistics/operations` 不传 `days` 时统计全部历史；传入时和趋势接口使用同一日历日范围，按服务端本地时间统计，包含当天，最多 90 天。
 
-团队管理的队长候选使用 `GET /platform/admin/users/no-team`。仅管理员可以读取，响应只包含未入队账号的 `userId` 和 `userName`。
+团队管理的队长候选使用 `GET /platform/admin/users/no-team`。仅管理员可以读取，响应只包含团队归属为 SQL `NULL` 的账号的 `userId` 和 `userName`；历史空字符串不视作未入队。
 
 项目交接使用 `GET /platform/admin/users/enabled-options` 读取已启用账号，同样只返回 `userId` 和 `userName`。该接口仅向管理员开放；交接提交时仍在后端重新校验接任账号状态。
+
+`GET /platform/projects` 为当前用户能管理的条目返回 `projectRevision`。调用 `POST /platform/projects/update` 时须通过 `X-Project-Revision` 请求头提交原版本；缺失返回 400，资料、共享范围或负责人发生变化后返回 409。归档和恢复独立于资料版本，编辑请求省略状态时保留最新状态。
 
 `GET /platform/admin/teams` 在原有团队条目中按用户可见范围补充只读 `leaderName`。团队页优先显示姓名，缺失时显示队长 ID；打开新增团队弹窗时才单独查询候选。
 
 `POST /platform/admin/teams` 在所选队长已加入团队时返回 409，账号已不存在时返回 404；管理端保留团队名称、重新加载候选并等待用户重新提交。
 
-清理旧审计日志继续按指定天数执行，截止时间与日志写入都使用应用本地时间。等于截止时间的记录保留。
+仍担任团队负责人的账号须先完成交接，再调至其他团队或解除归属；直接通过账号更新调队会返回 409，不写入同次提交的其他字段。
+
+清理旧审计日志按指定天数执行，请求体省略 `days` 时沿用 30 天；显式提供时只接受 JSON 正整数，字符串或超出整数范围的值返回 400，不执行删除。截止时间与日志写入都使用应用本地时间，等于截止时间的记录保留。
 
 ## 任务附件下载
 
@@ -89,6 +93,8 @@
 ## 账号与资料写入
 
 - `POST /platform/admin/users` 接收用户名、密码、角色、团队、状态及可选联系资料和备注。用户 ID、登录记录和首次改密标志由服务端维护，客户端提交这些内部字段不会影响新账号。
+- 创建或更新账号的 `status` 采用 JSON 数字 `0`（禁用）和 `1`（启用）；省略时创建默认启用，更新保留状态。不接受文本、布尔值或其他数字。
+- `GET /platform/admin/users` 包含各账号的 `accountRevision`，不包含密码。调用 `POST /platform/admin/users/update` 必须提交读取账号时得到的非负整数版本；缺失或格式错误返回 400，版本不符返回 409，均不写入账号。
 - `POST /platform/admin/users/delete` 只删除服务端刚校验过的账号版本。若账号在校验后发生变化，或仍负责项目、担任队长，接口返回 409。管理端在收到 404 或 409 后刷新列表，不自动重试删除；若仍有项目或团队归属，先完成交接。
 - `POST /platform/admin/users/reset-password` 使用 `userId` 和 `newPassword`，重置后该账号须在下次登录时修改密码。
 - `GET /platform/user/profile` 返回个人资料及 `accountRevision`。保存时必须提交读取到的版本；缺少版本返回 400，版本不符或账号在写入前发生变化返回 409。成功响应不包含密码，也不替换会话中的凭据。

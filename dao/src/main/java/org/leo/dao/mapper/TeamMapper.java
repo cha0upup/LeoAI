@@ -49,7 +49,7 @@ public interface TeamMapper {
             <where>
               <if test="!administrator">
                 <choose>
-                  <when test="leader">t.leader_id = #{userId}</when>
+                  <when test="leader">t.leader_id = #{userId} AND t.team_id = #{teamId}</when>
                   <otherwise>t.team_id = #{teamId}</otherwise>
                 </choose>
               </if>

@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -66,8 +67,10 @@ public class ProjectController {
         for (ProjectListItem row : visibleProjects) {
             Project project = row.project();
             var counts = sessionCounts.getOrDefault(row.projectId(), ProjectSessionCounts.EMPTY);
+            boolean manageable = projectService.canManage(project, user);
             projects.add(new ProjectSummary(project, row.entryNodeCount(), counts.active(), counts.cached(),
-                    projectService.canManage(project, user), projectService.canEditContent(project, user)));
+                    manageable, projectService.canEditContent(project, user),
+                    manageable ? ProjectService.editRevision(project) : null));
         }
         return ApiResponse.success(projects);
     }
@@ -87,11 +90,21 @@ public class ProjectController {
 
     @PostMapping("/update")
     public Map<String, Object> updateProject(HttpServletRequest request,
-                                              @RequestBody Project input) {
+                                             @RequestBody Project input,
+                                             @RequestHeader(value = "X-Project-Revision", required = false) String revision) {
         User user = permissionService.requireLogin(request);
         Project project = requireManageable(input != null ? input.getProjectId() : null, user);
+        if (revision == null || revision.isBlank()) {
+            throw ApiException.badRequest("请先刷新项目目录再编辑项目");
+        }
+        String conflictMessage = "项目资料已变化，请刷新后核对再保存";
+        if (!ProjectService.editRevision(project).equals(revision)) {
+            throw ApiException.conflict(conflictMessage);
+        }
         try {
-            return ApiResponse.success(projectService.update(project, input, user));
+            Project updated = projectService.update(project, input, user);
+            if (updated == null) throw ApiException.conflict(conflictMessage);
+            return ApiResponse.success(updated);
         } catch (SecurityException error) {
             throw ApiException.forbidden(error.getMessage());
         } catch (IllegalArgumentException error) {

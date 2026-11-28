@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -159,32 +160,17 @@ public class AuditLogController {
     
     @RequestMapping(value = "/statistics/user", method = RequestMethod.GET)
     public HashMap<String, Object> getUserStatistics(@RequestParam(PARAM_USER_ID) String userId) {
-        return auditResponse("获取用户审计统计失败", () -> {
-            if (userId == null || userId.isBlank()) {
-                return ApiResponse.badRequest("userId参数不能为空");
-            }
-            return ApiResponse.success(auditLogService.getUserStatistics(userId));
-        });
+        return subjectStatistics(userId, PARAM_USER_ID, "用户", auditLogService::getUserStatistics);
     }
 
     @RequestMapping(value = "/statistics/team", method = RequestMethod.GET)
     public HashMap<String, Object> getTeamStatistics(@RequestParam(PARAM_TEAM_ID) String teamId) {
-        return auditResponse("获取团队审计统计失败", () -> {
-            if (teamId == null || teamId.isBlank()) {
-                return ApiResponse.badRequest("teamId参数不能为空");
-            }
-            return ApiResponse.success(auditLogService.getTeamStatistics(teamId));
-        });
+        return subjectStatistics(teamId, PARAM_TEAM_ID, "团队", auditLogService::getTeamStatistics);
     }
 
     @RequestMapping(value = "/statistics/agent", method = RequestMethod.GET)
     public HashMap<String, Object> getAgentStatistics(@RequestParam(PARAM_AGENT_ID) String agentId) {
-        return auditResponse("获取主机审计统计失败", () -> {
-            if (agentId == null || agentId.isBlank()) {
-                return ApiResponse.badRequest("agentId参数不能为空");
-            }
-            return ApiResponse.success(auditLogService.getAgentStatistics(agentId));
-        });
+        return subjectStatistics(agentId, PARAM_AGENT_ID, "主机", auditLogService::getAgentStatistics);
     }
 
     @RequestMapping(value = "/statistics/operations", method = RequestMethod.GET)
@@ -207,27 +193,11 @@ public class AuditLogController {
     @RequestMapping(value = "/cleanup", method = RequestMethod.POST)
     public HashMap<String, Object> cleanupOldAuditLogs(@RequestBody HashMap<String, Object> params,
                                                        HttpServletRequest request) {
+        Object retention = params != null && params.containsKey(PARAM_DAYS) ? params.get(PARAM_DAYS) : DEFAULT_DAYS;
+        if (!(retention instanceof Integer days) || days <= 0) {
+            return ApiResponse.badRequest("days 必须是正整数");
+        }
         return auditResponse("清理审计日志失败", () -> {
-            Integer days = null;
-            if (params != null && params.containsKey(PARAM_DAYS)) {
-                Object daysObj = params.get(PARAM_DAYS);
-                if (daysObj instanceof Integer) {
-                    days = (Integer) daysObj;
-                } else if (daysObj instanceof Number) {
-                    days = ((Number) daysObj).intValue();
-                } else if (daysObj != null) {
-                    try {
-                        days = Integer.parseInt(daysObj.toString());
-                    } catch (NumberFormatException e) {
-                        // 忽略，使用默认值
-                    }
-                }
-            }
-            
-            if (days == null || days <= 0) {
-                days = DEFAULT_DAYS;
-            }
-            
             Integer deleted = auditLogService.deleteOldAuditLogs(days);
             
             HashMap<String, Object> data = new HashMap<String, Object>();
@@ -322,6 +292,16 @@ public class AuditLogController {
         auditRecorder.logSystemOperation(permissionService.getCurrentUser(request), operationType,
                 operationName, operationPath, details, ApiResponse.CODE_SUCCESS, responseMessage,
                 "SUCCESS", null, AuditLogUtil.getClientIp(request), true);
+    }
+
+    private HashMap<String, Object> subjectStatistics(String id, String idParam, String label,
+                                                       Function<String, Map<String, Object>> read) {
+        return auditResponse("获取" + label + "审计统计失败", () -> {
+            if (id == null || id.isBlank()) {
+                return ApiResponse.badRequest(idParam + "参数不能为空");
+            }
+            return ApiResponse.success(read.apply(id));
+        });
     }
 
     private HashMap<String, Object> auditResponse(String errorMessage, Supplier<HashMap<String, Object>> request) {

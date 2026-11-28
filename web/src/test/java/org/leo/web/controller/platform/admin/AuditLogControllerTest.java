@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.leo.core.entity.AuditLog;
 import org.leo.core.entity.AuditLogQuery;
 import org.leo.core.entity.User;
@@ -188,6 +189,37 @@ class AuditLogControllerTest {
         }
         assertEquals(List.of("boundary", "new"),
                 jdbc.queryForList("SELECT log_id FROM audit_logs ORDER BY create_time", String.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "0", "-1", "7.5", "2147483648", "\"7\"", "\"invalid\""})
+    void rejectsInvalidExplicitRetentionWithoutDeletingOrRecordingCleanup(String days) throws Exception {
+        var logs = mock(AuditLogService.class);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                        new AuditLogController(logs, mock(AuditPolicyService.class), permissions, auditRecorder))
+                .setControllerAdvice(new GlobalExceptionHandler(), new ApiResponseStatusAdvice()).build();
+
+        mvc.perform(post("/platform/admin/audit-logs/cleanup").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"days\":" + days + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.msg").value("days 必须是正整数"));
+        verifyNoInteractions(logs, auditRecorder);
+    }
+
+    @Test
+    void omittedRetentionUsesTheDefaultAndValidIntegerKeepsItsValue() throws Exception {
+        var logs = mock(AuditLogService.class);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(
+                        new AuditLogController(logs, mock(AuditPolicyService.class), permissions, auditRecorder))
+                .setControllerAdvice(new GlobalExceptionHandler(), new ApiResponseStatusAdvice()).build();
+
+        mvc.perform(post("/platform/admin/audit-logs/cleanup").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.days").value(30));
+        mvc.perform(post("/platform/admin/audit-logs/cleanup").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"days\":7}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.days").value(7));
+        verify(logs).deleteOldAuditLogs(30);
+        verify(logs).deleteOldAuditLogs(7);
     }
 
     @Test
@@ -508,7 +540,9 @@ class AuditLogControllerTest {
             clock.when(LocalDateTime::now).thenReturn(applicationNow);
             var mapper = mock(AuditLogMapper.class, delegatesTo(session.getMapper(AuditLogMapper.class)));
             MockMvc storedMvc = MockMvcBuilders.standaloneSetup(new AuditLogController(
-                    new AuditLogService(mapper), mock(AuditPolicyService.class), permissions, auditRecorder)).build();
+                    new AuditLogService(mapper), mock(AuditPolicyService.class), permissions, auditRecorder))
+                    .setControllerAdvice(new ApiResponseStatusAdvice(), new GlobalExceptionHandler())
+                    .build();
             String path = "/platform/admin/audit-logs/statistics/" + subject;
 
             storedMvc.perform(get(path).param(idField, " " + id + " "))
@@ -524,6 +558,11 @@ class AuditLogControllerTest {
                     .andExpect(jsonPath("$.data.recentOperations").value(0))
                     .andExpect(jsonPath("$.data.lastOperation").hasJsonPath())
                     .andExpect(jsonPath("$.data.lastOperation").isEmpty());
+            assertEquals(2, mockingDetails(mapper).getInvocations().size());
+
+            storedMvc.perform(get(path).param(idField, " "))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.msg").value(idField + "参数不能为空"));
             assertEquals(2, mockingDetails(mapper).getInvocations().size());
         }
     }

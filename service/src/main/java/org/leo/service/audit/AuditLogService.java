@@ -5,6 +5,7 @@ import org.leo.core.entity.AuditLogCounts;
 import org.leo.core.entity.AuditLogListItem;
 import org.leo.core.entity.AuditLogQuery;
 import org.leo.dao.mapper.AuditLogMapper;
+import org.leo.dao.mapper.AuditLogMapper.DailyCount;
 import org.leo.dao.mapper.AuditLogMapper.SubjectStatistics;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -137,33 +138,27 @@ public class AuditLogService {
         if (days == null) {
             rows = auditLogMapper.countAuditLogsByOperationType(null, null);
         } else {
-            LocalDate today = LocalDate.now();
-            LocalDate start = today.minusDays(normalizeStatisticsDays(days) - 1L);
-            rows = auditLogMapper.countAuditLogsByOperationType(startOfDay(start), startOfDay(today.plusDays(1)));
+            StatisticsWindow window = statisticsWindow(days);
+            rows = auditLogMapper.countAuditLogsByOperationType(window.startTime(), window.endExclusiveTime());
         }
         return rows != null ? rows : List.of();
     }
 
     public List<Map<String, Object>> getTrendStatistics(Integer days) {
-        int normalizedDays = normalizeStatisticsDays(days);
-        LocalDate today = LocalDate.now();
-        LocalDate start = today.minusDays(normalizedDays - 1L);
-        List<Map<String, Object>> rows = auditLogMapper.countAuditLogsByDay(
-                startOfDay(start), startOfDay(today.plusDays(1)));
+        StatisticsWindow window = statisticsWindow(days);
+        List<DailyCount> rows = auditLogMapper.countAuditLogsByDay(window.startTime(), window.endExclusiveTime());
         Map<String, Integer> countsByDay = new HashMap<>();
         if (rows != null) {
-            for (Map<String, Object> row : rows) {
-                Object day = row.get("day");
-                Object count = row.get("count");
-                if (day != null) {
-                    countsByDay.put(day.toString(), toInt(count));
+            for (DailyCount row : rows) {
+                if (row.day() != null) {
+                    countsByDay.put(row.day(), (int) row.count());
                 }
             }
         }
 
-        List<Map<String, Object>> trend = new ArrayList<>(normalizedDays);
-        for (int i = 0; i < normalizedDays; i++) {
-            LocalDate day = start.plusDays(i);
+        List<Map<String, Object>> trend = new ArrayList<>(window.days());
+        for (int i = 0; i < window.days(); i++) {
+            LocalDate day = window.start().plusDays(i);
             String dayKey = DAY_KEY_FORMAT.format(day);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("date", DAY_LABEL_FORMAT.format(day));
@@ -177,9 +172,12 @@ public class AuditLogService {
     /**
      * 删除指定天数之前的旧日志
      */
-    public Integer deleteOldAuditLogs(Integer days) {
-        int retentionDays = days == null || days <= 0 ? 30 : days;
-        return defaultCount(auditLogMapper.deleteOldAuditLogs(cutoffDaysAgo(retentionDays)));
+    public Integer deleteOldAuditLogs(int days) {
+        if (days <= 0) throw new IllegalArgumentException("days 必须是正整数");
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(days);
+        // SQLite 以日期文本比较；公元前的截止日不应被格式化为未来年份。
+        if (cutoff.getYear() < 1) return 0;
+        return defaultCount(auditLogMapper.deleteOldAuditLogs(DATE_TIME_FORMAT.format(cutoff)));
     }
 
     public Integer deleteAuditLogsByIds(List<String> logIds) {
@@ -228,11 +226,20 @@ public class AuditLogService {
         return day.atStartOfDay().format(DATE_TIME_FORMAT);
     }
 
-    private int normalizeStatisticsDays(Integer days) {
-        if (days == null || days <= 0) {
-            return RECENT_DAYS;
+    private static StatisticsWindow statisticsWindow(Integer days) {
+        int dayCount = days == null || days <= 0 ? RECENT_DAYS : Math.min(days, 90);
+        return new StatisticsWindow(LocalDate.now().minusDays(dayCount - 1L), dayCount);
+    }
+
+    /** 按应用时区统计完整日历日，含当天，不含次日零点。 */
+    private record StatisticsWindow(LocalDate start, int days) {
+        String startTime() {
+            return startOfDay(start);
         }
-        return Math.min(days, 90);
+
+        String endExclusiveTime() {
+            return startOfDay(start.plusDays(days));
+        }
     }
 
     private AuditLogQuery normalizeQuery(AuditLogQuery query) {
@@ -245,19 +252,5 @@ public class AuditLogService {
 
     private int defaultCount(Integer count) {
         return count != null ? count : 0;
-    }
-
-    private int toInt(Object value) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value != null) {
-            try {
-                return Integer.parseInt(value.toString());
-            } catch (NumberFormatException ignored) {
-                return 0;
-            }
-        }
-        return 0;
     }
 }

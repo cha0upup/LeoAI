@@ -10,7 +10,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.stream.IntStream;
 
 /**
  * 用户管理服务。
@@ -30,12 +29,6 @@ public class UserService {
     public static final String PRIVILEGE_NORMAL = "normal";
 
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-
-    // Match String.isBlank() rather than SQLite's default, space-only trim.
-    private static final String TEAM_ID_WHITESPACE = IntStream.rangeClosed(Character.MIN_CODE_POINT, Character.MAX_CODE_POINT)
-            .filter(Character::isWhitespace)
-            .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-            .toString();
 
     private final UserMapper userMapper;
 
@@ -69,12 +62,12 @@ public class UserService {
     }
 
     public List<User> getUsersWithoutTeam() {
-        List<User> users = userMapper.findUsersWithoutTeam(TEAM_ID_WHITESPACE);
+        List<User> users = userMapper.findUsersWithoutTeam();
         return users == null ? List.of() : users.stream().filter(Objects::nonNull).map(this::normalize).toList();
     }
 
     public List<UserOption> getUserOptionsWithoutTeam() {
-        return userMapper.findUserOptionsWithoutTeam(TEAM_ID_WHITESPACE);
+        return userMapper.findUserOptionsWithoutTeam();
     }
 
     public List<UserOption> getEnabledUserOptions() {

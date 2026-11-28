@@ -79,44 +79,39 @@ public class TeamService {
 
     // ── 写操作 ───────────────────────────────────────────────────────────────────
 
-    /** Creates the team and assigns its leader in the same transaction. */
+    /** 同一事务内创建团队并分配队长，任一步失败都回滚。 */
     @Transactional
     public Team createWithLeader(Team team) {
         if (team == null) throw failure(VALIDATION, "team参数不能为空");
-        String leaderId = team.getLeaderId();
-        if (leaderId == null || leaderId.isBlank()) throw failure(VALIDATION, "leaderId不能为空");
-        if (team.getTeamName() == null || team.getTeamName().isBlank()) {
-            throw failure(VALIDATION, "teamName不能为空");
-        }
-        leaderId = leaderId.trim();
-        String teamName = team.getTeamName().trim();
-        if (leaderId.length() > MAX_ID_LENGTH) throw failure(VALIDATION, "leaderId长度超出限制");
-        if (teamName.length() > MAX_TEAM_NAME_LENGTH) throw failure(VALIDATION, "teamName长度超出限制");
+        String leaderId = nullableText(team.getLeaderId());
+        if (leaderId == null) throw failure(VALIDATION, "leaderId不能为空");
+        String teamName = nullableText(team.getTeamName());
+        if (teamName == null) throw failure(VALIDATION, "teamName不能为空");
+        requireMaxLength(leaderId, MAX_ID_LENGTH, "leaderId");
+        requireMaxLength(teamName, MAX_TEAM_NAME_LENGTH, "teamName");
         team.setLeaderId(leaderId);
         team.setTeamName(teamName);
 
         User leader = userService.getUserById(leaderId);
         if (leader == null) throw failure(NOT_FOUND, "所选队长账号已不存在，请重新选择");
-        if (leader.getTeamId() != null && !leader.getTeamId().isBlank()) {
+        if (leader.getTeamId() != null) {
             throw failure(CONFLICT, "所选队长已加入团队，请重新选择");
         }
-        if (teamMapper.existsTeamByName(teamName, null)) throw failure(VALIDATION, "团队名已存在");
+        requireAvailableTeamName(teamName, null);
         if (team.getTeamId() == null || team.getTeamId().isBlank()) {
             team.setTeamId(UUID.randomUUID().toString());
         } else {
             team.setTeamId(team.getTeamId().trim());
-            if (team.getTeamId().length() > MAX_ID_LENGTH) throw failure(VALIDATION, "teamId长度超出限制");
+            requireMaxLength(team.getTeamId(), MAX_ID_LENGTH, "teamId");
         }
         if (existsTeamById(team.getTeamId())) throw failure(VALIDATION, "teamId已存在");
 
-        leader.setTeamId(team.getTeamId());
-        if (!UserService.PRIVILEGE_ADMIN.equals(leader.getPrivilege())) leader.setPrivilege(UserService.PRIVILEGE_LEADER);
-        if (!userService.updateUser(leader)) throw failure(PERSISTENCE, "更新团队负责人失败");
+        assignLeader(leader, team.getTeamId());
         if (!addTeam(team)) throw failure(PERSISTENCE, "创建团队失败");
         return team;
     }
 
-    /** Raw insertion for administrator provisioning inside the caller's transaction. */
+    /** 初始化内置团队时由调用方负责事务和队长关系。 */
     public boolean addTeam(Team team) {
         if (team == null) throw new IllegalArgumentException("team不能为空");
         String now = DATE_FORMAT.format(LocalDateTime.now());
@@ -132,37 +127,45 @@ public class TeamService {
         if (team == null) throw failure(NOT_FOUND, "团队不存在");
         String name = nullableText(patch.getTeamName());
         if (name != null) {
-            if (name.length() > MAX_TEAM_NAME_LENGTH) throw failure(VALIDATION, "teamName长度超出限制");
-            if (teamMapper.existsTeamByName(name, team.getTeamId())) {
-                throw failure(VALIDATION, "团队名已存在");
-            }
+            requireMaxLength(name, MAX_TEAM_NAME_LENGTH, "teamName");
+            requireAvailableTeamName(name, team.getTeamId());
             team.setTeamName(name);
         }
-        String leaderId = nullableText(patch.getLeaderId());
-        if (leaderId != null && !leaderId.equals(team.getLeaderId())) {
-            if (leaderId.length() > MAX_ID_LENGTH) throw failure(VALIDATION, "leaderId长度超出限制");
-            User newLeader = userService.getUserById(leaderId);
-            if (newLeader == null) throw failure(NOT_FOUND, "新 leader 用户不存在");
-            if (newLeader.getTeamId() != null && !newLeader.getTeamId().isBlank()
-                    && !team.getTeamId().equals(newLeader.getTeamId())) {
-                throw failure(VALIDATION, "新 leader 已属于其他团队");
-            }
-            User oldLeader = userService.getUserById(team.getLeaderId());
-            if (oldLeader != null && UserService.PRIVILEGE_LEADER.equals(oldLeader.getPrivilege())) {
-                oldLeader.setPrivilege(UserService.PRIVILEGE_NORMAL);
-                if (!userService.updateUser(oldLeader)) throw failure(PERSISTENCE, "更新原团队负责人失败");
-            }
-            newLeader.setTeamId(team.getTeamId());
-            if (!UserService.PRIVILEGE_ADMIN.equals(newLeader.getPrivilege())) newLeader.setPrivilege(UserService.PRIVILEGE_LEADER);
-            if (!userService.updateUser(newLeader)) throw failure(PERSISTENCE, "更新团队负责人失败");
-            team.setLeaderId(newLeader.getUserId());
-        }
+        replaceLeaderIfChanged(team, nullableText(patch.getLeaderId()));
         if (patch.getDescription() != null) team.setDescription(nullableText(patch.getDescription()));
         if (patch.getStatus() != null) team.setStatus(patch.getStatus());
         if (patch.getRemark() != null) team.setRemark(nullableText(patch.getRemark()));
         String now = DATE_FORMAT.format(LocalDateTime.now());
         if (!teamMapper.updateTeamById(team, now)) throw failure(PERSISTENCE, "更新团队失败");
         return team;
+    }
+
+    private void replaceLeaderIfChanged(Team team, String leaderId) {
+        if (leaderId == null || leaderId.equals(team.getLeaderId())) return;
+        requireMaxLength(leaderId, MAX_ID_LENGTH, "leaderId");
+        User newLeader = userService.getUserById(leaderId);
+        if (newLeader == null) throw failure(NOT_FOUND, "新 leader 用户不存在");
+        String newLeaderTeam = newLeader.getTeamId();
+        if (newLeaderTeam != null && !team.getTeamId().equals(newLeaderTeam)) {
+            throw failure(VALIDATION, "新 leader 已属于其他团队");
+        }
+
+        User oldLeader = userService.getUserById(team.getLeaderId());
+        if (oldLeader != null && UserService.PRIVILEGE_LEADER.equals(oldLeader.getPrivilege())) {
+            oldLeader.setPrivilege(UserService.PRIVILEGE_NORMAL);
+            if (!userService.updateUser(oldLeader)) throw failure(PERSISTENCE, "更新原团队负责人失败");
+        }
+        assignLeader(newLeader, team.getTeamId());
+        team.setLeaderId(newLeader.getUserId());
+    }
+
+    private void assignLeader(User leader, String teamId) {
+        leader.setTeamId(teamId);
+        // 队长归属不改变管理员的全局角色。
+        if (!UserService.PRIVILEGE_ADMIN.equals(leader.getPrivilege())) {
+            leader.setPrivilege(UserService.PRIVILEGE_LEADER);
+        }
+        if (!userService.updateUser(leader)) throw failure(PERSISTENCE, "更新团队负责人失败");
     }
 
     /** Deletes a team and detaches its members without changing administrator privileges. */
@@ -181,6 +184,14 @@ public class TeamService {
         userService.detachTeamMembers(normalized);
         if (!teamMapper.delTeam(normalized)) throw failure(PERSISTENCE, "删除团队失败");
         return team;
+    }
+
+    private void requireAvailableTeamName(String name, String excludedTeamId) {
+        if (teamMapper.existsTeamByName(name, excludedTeamId)) throw failure(VALIDATION, "团队名已存在");
+    }
+
+    private static void requireMaxLength(String value, int maxLength, String field) {
+        if (value.length() > maxLength) throw failure(VALIDATION, field + "长度超出限制");
     }
 
     private static TeamOperationException failure(TeamOperationException.Kind kind, String message) {

@@ -168,8 +168,11 @@ public interface AuditLogMapper {
             WHERE create_time >= #{startTime} AND create_time < #{endExclusive}
             GROUP BY day ORDER BY day ASC
             """)
-    List<Map<String, Object>> countAuditLogsByDay(@Param("startTime") String startTime,
-                                                  @Param("endExclusive") String endExclusive);
+    List<DailyCount> countAuditLogsByDay(@Param("startTime") String startTime,
+                                        @Param("endExclusive") String endExclusive);
+
+    record DailyCount(String day, long count) {
+    }
 
     @Delete("DELETE FROM audit_logs WHERE create_time < #{cutoff}")
     Integer deleteOldAuditLogs(@Param("cutoff") String cutoff);

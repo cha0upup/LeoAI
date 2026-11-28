@@ -143,7 +143,7 @@ class ProjectListIntegrationTest {
         MockHttpServletRequest request = requestAs("normal");
 
         ApiException error = assertThrows(ApiException.class, () -> {
-            if (update) controller.updateProject(request, input);
+            if (update) controller.updateProject(request, input, editableRevision("owned"));
             else controller.createProject(request, input);
         });
 
@@ -165,23 +165,31 @@ class ProjectListIntegrationTest {
             "false, normal, null, private",
             "true, normal, null, private"
     }, nullValues = "null")
-    void authorizedWritesPersistNormalizedPermission(boolean update, String privilege,
-                                                     String permission, String expectedPermission) {
-        if (update) project("owned", "user-1", "private", "active", "Original");
+    void authorizedWritesNormalizeMetadataWithoutChangingTheLifecycle(boolean update, String privilege,
+                                                                      String permission, String expectedPermission) {
+        if (update) project("owned", "user-1", "private", "archived", "Original");
         Project input = new Project();
         input.setProjectId("owned");
         input.setProjectName(" Changed ");
+        input.setProjectCode(" code ");
+        input.setDescription(" \t ");
         input.setPermission(permission);
+        input.setOwnerUserId("user-2");
         input.setTeamId("team-2");
         MockHttpServletRequest request = requestAs(privilege);
 
-        var response = update ? controller.updateProject(request, input) : controller.createProject(request, input);
+        var response = update ? controller.updateProject(request, input, editableRevision("owned"))
+                : controller.createProject(request, input);
 
         assertEquals(200, response.get("code"));
         Project saved = (Project) response.get("data");
         assertEquals(expectedPermission, saved.getPermission());
         assertEquals("team".equals(expectedPermission) ? "team-1" : null, saved.getTeamId());
         assertEquals("Changed", saved.getProjectName());
+        assertEquals("code", saved.getProjectCode());
+        assertNull(saved.getDescription());
+        assertEquals(update ? "archived" : "active", saved.getStatus());
+        assertEquals(((User) request.getSession().getAttribute("user")).getUserId(), saved.getOwnerUserId());
         assertEquals(expectedPermission, jdbc.queryForObject(
                 "SELECT permission FROM projects WHERE project_id=?", String.class, saved.getProjectId()));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM projects", Integer.class));
@@ -198,7 +206,7 @@ class ProjectListIntegrationTest {
         input.setTeamId("team-2");
 
         var admin = requestAs("admin", "manager", "team-2");
-        Project saved = (Project) controller.updateProject(admin, input).get("data");
+        Project saved = (Project) controller.updateProject(admin, input, editableRevision("owned")).get("data");
 
         assertEquals("team-1", saved.getTeamId());
         assertEquals(List.of("owned"), listAs(requestAs("normal", "colleague", "team-1")).stream()
@@ -265,8 +273,55 @@ class ProjectListIntegrationTest {
         assertEquals("archived", projectService.findById("owned").getStatus());
 
         details.setStatus("active");
-        Project explicitlyRestored = (Project) controller.updateProject(request, details).get("data");
+        Project explicitlyRestored = (Project) controller.updateProject(request, details, editableRevision("owned")).get("data");
         assertEquals("active", explicitlyRestored.getStatus());
+    }
+
+    @Test
+    void editingRequiresTheDirectoryRevisionAndRejectsAnOlderDraft() throws Exception {
+        project("owned", "user-1", "private", "active", "Original");
+        var request = requestAs("normal");
+        String revision = listAs(request).get(0).projectRevision();
+        assertNotNull(revision);
+        Project details = new Project();
+        details.setProjectId("owned");
+        details.setProjectName("Shared project");
+        details.setPermission("team");
+
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> controller.updateProject(request, details, null)).getCode());
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(post("/platform/projects/update").session((MockHttpSession) request.getSession(false))
+                        .header("X-Project-Revision", revision)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"projectId":"owned","projectName":"Shared project","permission":"team"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.permission").value("team"));
+
+        details.setProjectName("Old draft");
+        details.setPermission("private");
+        assertEquals(409, assertThrows(ApiException.class,
+                () -> controller.updateProject(request, details, revision)).getCode());
+        Project stored = projectService.findById("owned");
+        assertEquals("Shared project", stored.getProjectName());
+        assertEquals("team", stored.getPermission());
+        assertEquals("team-1", stored.getTeamId());
+    }
+
+    @Test
+    void projectWriteAlsoChecksMetadataThatChangesAfterTheServerRead() {
+        project("owned", "user-1", "private", "active", "Original");
+        Project expected = projectService.findById("owned");
+        var request = requestAs("normal");
+        User owner = (User) request.getSession().getAttribute("user");
+        Project details = new Project();
+        details.setProjectName("Old draft");
+
+        jdbc.update("UPDATE projects SET description='New note' WHERE project_id='owned'");
+
+        assertNull(projectService.update(expected, details, owner));
+        assertEquals("New note", projectService.findById("owned").getDescription());
     }
 
     @Test
@@ -315,7 +370,7 @@ class ProjectListIntegrationTest {
         assertEquals(200, controller.transferProject(admin, transfer).get("code"));
         assertEquals(Map.of("owner_user_id", "user-2", "team_id", "team-1", "status", "archived"),
                 jdbc.queryForMap("SELECT owner_user_id, team_id, status FROM projects WHERE project_id='owned'"));
-        assertNull(projectMapper.updateProject(beforeTransfer));
+        assertNull(projectMapper.updateProject(beforeTransfer, beforeTransfer));
         assertThrows(IllegalStateException.class, () -> projectService.archive(beforeTransfer));
         assertEquals(0, projectMapper.deleteProject("owned", beforeTransfer.getOwnerUserId()));
         assertTrue(storedUsers.deleteUser(previousOwner));
@@ -648,6 +703,10 @@ class ProjectListIntegrationTest {
         jdbc.update("INSERT INTO projects (project_id, project_name, owner_user_id, team_id, permission, status, create_time, update_time) "
                 + "VALUES (?, ?, ?, ?, ?, ?, '2026-10-01', '2026-10-01')", id, name, owner,
                 "team".equals(permission) ? "team-1" : null, permission, status);
+    }
+
+    private String editableRevision(String projectId) {
+        return ProjectService.editRevision(projectService.findById(projectId));
     }
 
     private void host(String id) {

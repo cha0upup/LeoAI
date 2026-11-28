@@ -206,10 +206,12 @@ class TeamManagementIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"normal", "admin"})
-    void leaderReplacementPreservesPatchSemanticsAndToolResultFields(String privilege) {
+    @CsvSource({"leader, normal, false", "leader, admin, false", "admin, normal, true"})
+    void leaderReplacementPreservesPatchSemanticsAndToolResultFields(
+            String previousPrivilege, String nextPrivilege, boolean alreadyMember) {
         seedMembership();
-        seedUser("replacement", privilege, null);
+        jdbc.update("UPDATE users SET privilege=? WHERE user_id='leader'", previousPrivilege);
+        seedUser("replacement", nextPrivilege, alreadyMember ? "team" : null);
         jdbc.update("UPDATE teams SET description='old', remark='old' WHERE team_id='team'");
 
         Map<String, Object> result = tools.updateTeam("team", " research ", " replacement ", " ", null, "");
@@ -220,8 +222,8 @@ class TeamManagementIntegrationTest {
         assertEquals(1, updated.getStatus());
         assertNull(updated.getDescription());
         assertNull(updated.getRemark());
-        assertAccount("leader", "normal", "team");
-        assertAccount("replacement", privilege.equals("admin") ? "admin" : "leader", "team");
+        assertAccount("leader", previousPrivilege.equals("admin") ? "admin" : "normal", "team");
+        assertAccount("replacement", nextPrivilege.equals("admin") ? "admin" : "leader", "team");
     }
 
     @ParameterizedTest
@@ -350,7 +352,7 @@ class TeamManagementIntegrationTest {
     }
 
     @Test
-    void unassignedUserListingPreservesBlankTeamIdSemantics() {
+    void onlyNullTeamIdsAreListedAsUnassigned() {
         seedMembership();
         seedUser("unassigned", "normal", null);
         seedTeam("", "Empty ID", "empty-id");
@@ -359,11 +361,27 @@ class TeamManagementIntegrationTest {
 
         List<User> result = users.getUsersWithoutTeam();
 
-        assertEquals(List.of("unassigned", "empty-id", "blank-id"), result.stream().map(User::getUserId).toList());
+        assertEquals(List.of("unassigned"), result.stream().map(User::getUserId).toList());
         for (User user : result) assertNull(user.getPassword(), user.getUserId());
         assertEquals(result.stream().map(user ->
                 new UserOption(user.getUserId(), user.getUserName())).toList(),
                 users.getUserOptionsWithoutTeam());
+    }
+
+    @Test
+    void blankHistoricalTeamIdDoesNotMakeAnAccountEligibleAsTeamLeader() {
+        seedMembership();
+        seedTeam("", "Old team", "old-leader");
+        seedUser("old-member", "normal", "");
+
+        var createError = assertThrows(TeamOperationException.class,
+                () -> teams.createWithLeader(team("new-team", "New team", "old-member")));
+        assertEquals(TeamOperationException.Kind.CONFLICT, createError.getKind());
+        var updateError = assertThrows(TeamOperationException.class,
+                () -> teams.updateTeam(team("team", null, "old-member")));
+        assertEquals(TeamOperationException.Kind.VALIDATION, updateError.getKind());
+        assertNull(teams.getTeamById("new-team"));
+        assertAccount("old-member", "normal", "");
     }
 
     @Test
@@ -396,7 +414,8 @@ class TeamManagementIntegrationTest {
         input.password = "fixture-password";
 
         var creation = controller.addUser(request, input);
-        var rename = controller.updateUser(request, new HashMap<>(Map.of("userId", "member", "userName", " ORIGINAL ")));
+        var rename = controller.updateUser(request, new HashMap<>(Map.of("userId", "member", "userName", " ORIGINAL ",
+                "accountRevision", users.getUserById("member").getAccountRevision())));
         assertEquals(400, creation.get("code"));
         assertEquals("用户名已存在", creation.get("msg"));
         assertEquals(400, rename.get("code"));
@@ -430,6 +449,57 @@ class TeamManagementIntegrationTest {
 
         assertEquals(409, result.get("code"));
         assertAccount("member", "normal", "other");
+    }
+
+    @Test
+    void teamLeaderMustHandOffBeforeMovingToADifferentTeam() {
+        seedMembership();
+        seedTeam("other", "Other", "other-leader");
+        var controller = new UserController(users, mock(PasswordPolicy.class),
+                new PermissionService(mock(AgentService.class), users));
+        var request = new MockHttpServletRequest();
+        request.setSession(teamSession("admin"));
+        var change = new HashMap<String, Object>(Map.of("userId", "leader", "teamId", "other", "remark", "moved",
+                "accountRevision", users.getUserById("leader").getAccountRevision()));
+
+        var rejected = controller.updateUser(request, change);
+        assertEquals(409, rejected.get("code"));
+        assertTrue(rejected.get("msg").toString().contains("请先交接"));
+        assertAccount("leader", "leader", "team");
+        assertNull(users.getUserById("leader").getRemark());
+        assertEquals("leader", teams.getTeamById("team").getLeaderId());
+
+        teams.updateTeam(team("team", null, "member"));
+        change.put("accountRevision", users.getUserById("leader").getAccountRevision());
+        assertEquals(200, controller.updateUser(request, change).get("code"));
+        assertAccount("leader", "normal", "other");
+        assertEquals("member", teams.getTeamById("team").getLeaderId());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void staleUserDirectoryDraftDoesNotOverwriteAnotherAdministratorChange() {
+        seedMembership();
+        var controller = new UserController(users, mock(PasswordPolicy.class),
+                new PermissionService(mock(AgentService.class), users));
+        var request = new MockHttpServletRequest();
+        request.setSession(teamSession("admin"));
+        var directory = (List<Map<String, Object>>) controller.getUsers(request).get("data");
+        var memberRow = directory.stream().filter(row -> "member".equals(row.get("userId"))).findFirst().orElseThrow();
+        Object revision = memberRow.get("accountRevision");
+        assertNotNull(revision);
+        assertFalse(memberRow.containsKey("password"));
+
+        User newer = users.getUserById("member");
+        newer.setStatus(0);
+        assertTrue(users.updateUser(newer));
+        var draft = new HashMap<String, Object>(Map.of("userId", "member", "status", 1, "accountRevision", revision));
+
+        assertEquals(409, controller.updateUser(request, draft).get("code"));
+        assertEquals(0, users.getUserById("member").getStatus());
+        draft.put("accountRevision", newer.getAccountRevision());
+        assertEquals(200, controller.updateUser(request, draft).get("code"));
+        assertEquals(1, users.getUserById("member").getStatus());
     }
 
     @Test

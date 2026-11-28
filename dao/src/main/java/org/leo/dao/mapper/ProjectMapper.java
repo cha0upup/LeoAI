@@ -55,14 +55,18 @@ public interface ProjectMapper {
     boolean insertProject(Project project);
 
     @Select(value = """
-            UPDATE projects SET project_name = #{projectName}, project_code = #{projectCode},
-                description = #{description}, team_id = #{teamId}, permission = #{permission},
-                status = COALESCE(#{status}, status), update_time = #{updateTime}
-            WHERE project_id = #{projectId} AND owner_user_id = #{ownerUserId}
+            UPDATE projects SET project_name = #{patch.projectName}, project_code = #{patch.projectCode},
+                description = #{patch.description}, team_id = #{patch.teamId}, permission = #{patch.permission},
+                status = COALESCE(#{patch.status}, status), update_time = #{patch.updateTime}
+            WHERE project_id = #{expected.projectId} AND owner_user_id IS #{expected.ownerUserId}
+              AND project_name IS #{expected.projectName} AND project_code IS #{expected.projectCode}
+              AND description IS #{expected.description} AND team_id IS #{expected.teamId}
+              AND permission IS #{expected.permission}
+              AND (#{patch.status} IS NULL OR status IS #{expected.status})
             RETURNING *
             """, affectData = true)
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
-    Project updateProject(Project project);
+    Project updateProject(@Param("patch") Project patch, @Param("expected") Project expected);
 
     @Select(value = """
             UPDATE projects SET status = #{status}, update_time = #{updatedAt}

@@ -13,12 +13,16 @@ import org.leo.service.user.UserService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,19 +95,10 @@ public class ProjectService {
 
     public Project create(Project input, User owner) {
         if (input == null || owner == null) throw new IllegalArgumentException("项目参数不能为空");
-        String permission = normalizePermission(input.getPermission(), owner);
-        String name = requireName(input.getProjectName());
-        String status = normalizeStatus(input.getStatus());
-        String teamId = resolveTeamId(permission, null, owner);
+        applyMetadata(input, input, null, owner);
         String now = now();
         input.setProjectId(UUID.randomUUID().toString());
-        input.setProjectName(name);
-        input.setProjectCode(trimToNull(input.getProjectCode()));
-        input.setDescription(trimToNull(input.getDescription()));
-        input.setStatus(status);
-        input.setPermission(permission);
         input.setOwnerUserId(owner.getUserId());
-        input.setTeamId(teamId);
         input.setCreateTime(now);
         input.setUpdateTime(now);
         if (!projectMapper.insertProject(input)) throw new IllegalStateException("创建项目失败");
@@ -112,29 +107,45 @@ public class ProjectService {
 
     public Project update(Project existing, Project changes, User actor) {
         if (existing == null || changes == null || actor == null) throw new IllegalArgumentException("项目参数不能为空");
-        String permission = normalizePermission(changes.getPermission(), actor);
-        String name = requireName(changes.getProjectName());
-        String status = changes.getStatus() == null ? null : normalizeStatus(changes.getStatus());
+        Project patch = new Project();
+        applyMetadata(patch, changes, existing, actor);
+        patch.setUpdateTime(now());
+        return projectMapper.updateProject(patch, existing);
+    }
+
+    /** 归档与恢复独立于资料编辑；版本只反映当前负责人和可编辑资料。 */
+    public static String editRevision(Project project) {
+        String snapshot = JsonUtil.toJsonString(new String[]{
+                project.getProjectId(), project.getOwnerUserId(), project.getProjectName(),
+                project.getProjectCode(), project.getDescription(), project.getPermission(), project.getTeamId()
+        });
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(snapshot.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException error) {
+            throw new IllegalStateException("计算项目资料版本失败", error);
+        }
+    }
+
+    private void applyMetadata(Project target, Project input, Project existing, User actor) {
+        String permission = normalizePermission(input.getPermission(), actor);
+        String name = requireName(input.getProjectName());
+        String status = input.getStatus();
+        // 新建缺省为进行中；编辑省略状态时保留数据库中的最新状态。
+        if (status != null || existing == null) status = normalizeStatus(status);
         String teamId = resolveTeamId(permission, existing, actor);
 
-        Project patch = new Project();
-        patch.setProjectId(existing.getProjectId());
-        patch.setOwnerUserId(existing.getOwnerUserId());
-        patch.setProjectName(name);
-        patch.setProjectCode(trimToNull(changes.getProjectCode()));
-        patch.setDescription(trimToNull(changes.getDescription()));
-        patch.setPermission(permission);
-        patch.setStatus(status);
-        patch.setTeamId(teamId);
-        patch.setUpdateTime(now());
-        Project updated = projectMapper.updateProject(patch);
-        if (updated == null) throw new IllegalStateException("更新项目失败");
-        return updated;
+        target.setProjectName(name);
+        target.setProjectCode(trimToNull(input.getProjectCode()));
+        target.setDescription(trimToNull(input.getDescription()));
+        target.setPermission(permission);
+        target.setStatus(status);
+        target.setTeamId(teamId);
     }
 
     private String resolveTeamId(String permission, Project existing, User actor) {
         if (!AccessPolicy.PERMISSION_TEAM.equals(permission)) return null;
-        // Keep the existing audience when editing a shared project, even if its owner moved teams.
+        // 编辑已共享项目时沿用原团队，不随负责人调队而扩大共享范围。
         String teamId = existing != null && AccessPolicy.PERMISSION_TEAM.equals(existing.getPermission())
                 ? trimToNull(existing.getTeamId()) : null;
         if (teamId == null) {

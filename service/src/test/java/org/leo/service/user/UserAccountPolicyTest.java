@@ -16,17 +16,13 @@ class UserAccountPolicyTest {
     }
 
     @Test
-    void preservesStatusConventionsAcrossWebAndAiInputs() {
-        for (Object disabled : new Object[]{0, 0L, false, "0", "inactive", " DISABLED ", "disable", "false"}) {
-            assertEquals(0, UserAccountPolicy.normalizeStatus(disabled, 1), String.valueOf(disabled));
-        }
-        for (Object enabled : new Object[]{1, 2, -1, true, "1", "enabled", "active"}) {
-            assertEquals(1, UserAccountPolicy.normalizeStatus(enabled, 0), String.valueOf(enabled));
-        }
+    void usesOnlyCanonicalStatusValuesAndKeepsOmissionDefaults() {
+        assertEquals(0, UserAccountPolicy.normalizeStatus(0, 1));
+        assertEquals(1, UserAccountPolicy.normalizeStatus(1, 0));
+        assertThrows(IllegalArgumentException.class, () -> UserAccountPolicy.normalizeStatus(-1, 1));
+        assertThrows(IllegalArgumentException.class, () -> UserAccountPolicy.normalizeStatus(2, 0));
         assertEquals(0, UserAccountPolicy.normalizeStatus(null, 0));
-        assertEquals(0, UserAccountPolicy.normalizeStatus("  ", 0));
         assertEquals(1, UserAccountPolicy.normalizeStatus(null, null));
-        assertEquals(1, UserAccountPolicy.normalizeStatus(" \t", null));
     }
 
     @Test

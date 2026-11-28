@@ -11,6 +11,8 @@ import org.leo.core.util.PasswordUtil;
 import org.leo.service.agentnode.AgentService;
 import org.leo.service.user.PasswordPolicy;
 import org.leo.service.user.UserService;
+import org.leo.web.config.ApiResponseStatusAdvice;
+import org.leo.web.config.GlobalExceptionHandler;
 import org.leo.web.interceptor.LoginInterceptor;
 import org.leo.web.security.PermissionService;
 import org.mockito.ArgumentCaptor;
@@ -98,6 +100,7 @@ class UserControllerTest {
         request.getSession().setAttribute("user", account("leader", "leader", "team-1"));
         HashMap<String, Object> params = new HashMap<>();
         params.put("userId", "member");
+        params.put("accountRevision", target.getAccountRevision());
         params.put("userName", "changed-name");
         params.put("teamId", newTeam);
 
@@ -116,7 +119,8 @@ class UserControllerTest {
         when(service.updateUser(target)).thenReturn(true);
         request.getSession().setAttribute("user", account("leader", "leader", "team-1"));
         HashMap<String, Object> params = new HashMap<>(Map.of(
-                "userId", "member", "teamId", " team-1 ", "remark", "updated"));
+                "userId", "member", "accountRevision", target.getAccountRevision(),
+                "teamId", " team-1 ", "remark", "updated"));
 
         var result = controller.updateUser(request, params);
 
@@ -133,10 +137,54 @@ class UserControllerTest {
         request.getSession().setAttribute("user", account("manager", "admin", null));
 
         var result = controller.updateUser(request,
-                new HashMap<>(Map.of("userId", "member", "teamId", "team-2")));
+                new HashMap<>(Map.of("userId", "member", "accountRevision", target.getAccountRevision(), "teamId", "team-2")));
 
         assertEquals(200, result.get("code"));
         assertEquals("team-2", target.getTeamId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"0\"", "\"disabled\"", "false", "0.5", "2"})
+    void rejectsNonCanonicalStatusInCreateAndUpdate(String statusValue) throws Exception {
+        User admin = account("manager", "admin", null);
+        User target = account("member", "normal", "team-1");
+        when(service.getUserById("member")).thenReturn(target);
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new ApiResponseStatusAdvice(), new GlobalExceptionHandler()).build();
+
+        mvc.perform(post("/platform/admin/users").sessionAttr("user", admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userName\":\"new-member\",\"password\":\"fixture-pass\",\"status\":" + statusValue + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.msg").value("status 仅接受整数 0 或 1"));
+        mvc.perform(post("/platform/admin/users/update").sessionAttr("user", admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":\"member\",\"accountRevision\":0,\"status\":" + statusValue + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.msg").value("status 仅接受整数 0 或 1"));
+        assertEquals(1, target.getStatus());
+        verify(service, never()).addUser(any());
+        verify(service, never()).updateUser(any());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"null", "-1", "1.5", "\"1\"", "9223372036854775808"})
+    void rejectsMissingOrMalformedAccountRevisionWithoutSaving(String revision) throws Exception {
+        User admin = account("manager", "admin", null);
+        User target = account("member", "normal", "team-1");
+        when(service.getUserById("member")).thenReturn(target);
+
+        String fields = "\"userId\":\"member\",\"status\":0";
+        if (revision != null) fields += ",\"accountRevision\":" + revision;
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new ApiResponseStatusAdvice()).build()
+                .perform(post("/platform/admin/users/update").sessionAttr("user", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{" + fields + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        assertEquals(1, target.getStatus());
+        verify(service, never()).updateUser(any());
     }
 
     private User account(String id, String role, String team) {
