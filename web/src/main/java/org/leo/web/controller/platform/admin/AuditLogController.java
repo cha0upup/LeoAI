@@ -135,8 +135,10 @@ public class AuditLogController {
      */
     @RequestMapping(value = "", method = RequestMethod.GET)
     public HashMap<String, Object> getAllAuditLogs(@RequestParam Map<String, String> params) {
-        return auditResponse("获取审计日志列表失败",
-                () -> ApiResponse.success(auditLogService.getSummaryPage(buildQuery(params, true))));
+        return auditResponse("获取审计日志列表失败", () -> {
+            AuditLogQuery query = buildQuery(params, integerParam(params, PARAM_LIMIT), integerParam(params, PARAM_OFFSET));
+            return ApiResponse.success(auditLogService.getSummaryPage(query));
+        });
     }
     
     /**
@@ -258,7 +260,7 @@ public class AuditLogController {
             if (params == null || !"DELETE".equals(String.valueOf(params.get(PARAM_CONFIRM)))) {
                 return ApiResponse.badRequest("confirm参数必须为DELETE");
             }
-            AuditLogQuery query = buildQuery(params, false);
+            AuditLogQuery query = buildQuery(params, AuditLogQuery.MAX_LIMIT, 0);
             if (!auditLogService.hasDeleteFilter(query)) {
                 return ApiResponse.badRequest("按筛选条件删除至少需要一个筛选条件");
             }
@@ -320,10 +322,8 @@ public class AuditLogController {
         return data;
     }
 
-    private AuditLogQuery buildQuery(Map<?, ?> params, boolean includePaging) {
-        AuditLogQuery query = includePaging
-                ? AuditLogQuery.page(integerParam(params, PARAM_LIMIT), integerParam(params, PARAM_OFFSET))
-                : AuditLogQuery.page(AuditLogQuery.MAX_LIMIT, 0);
+    private AuditLogQuery buildQuery(Map<?, ?> params, Integer limit, Integer offset) {
+        AuditLogQuery query = AuditLogQuery.page(limit, offset);
         query.setUserId(textParam(params, PARAM_USER_ID));
         query.setUserName(textParam(params, PARAM_USER_NAME));
         query.setAgentId(textParam(params, PARAM_AGENT_ID));

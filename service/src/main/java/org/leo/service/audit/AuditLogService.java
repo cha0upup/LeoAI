@@ -75,17 +75,17 @@ public class AuditLogService {
         AuditLogQuery normalized = normalizeQuery(query);
         int limit = normalized.getLimit();
         int offset = normalized.getOffset();
+        boolean firstPage = offset == 0;
         // 首页多读一条摘要，区分恰好一页和仍有下一页。
-        int rowLimit = offset == 0 ? limit + 1 : limit;
+        int rowLimit = firstPage ? limit + 1 : limit;
         List<AuditLogListItem> rows = auditLogMapper.findAuditLogListItems(normalized, rowLimit);
-        AuditLogCounts counts;
-        if (offset == 0 && rows.size() <= limit) {
-            counts = countCompletePage(rows);
-        } else {
-            counts = auditLogMapper.countAuditLogsByStatus(normalized);
-            if (rows.size() > limit) rows = rows.subList(0, limit);
-        }
-        return new AuditLogSummaryPage(rows, counts.total(), counts.successCount(), counts.failedCount(), limit, offset);
+        boolean hasExtraRow = rows.size() > limit;
+        AuditLogCounts counts = firstPage && !hasExtraRow
+                ? countCompletePage(rows)
+                : auditLogMapper.countAuditLogsByStatus(normalized);
+        List<AuditLogListItem> pageRows = hasExtraRow ? rows.subList(0, limit) : rows;
+        return new AuditLogSummaryPage(pageRows, counts.total(), counts.successCount(), counts.failedCount(),
+                limit, offset);
     }
 
     private static AuditLogCounts countCompletePage(List<AuditLogListItem> rows) {
