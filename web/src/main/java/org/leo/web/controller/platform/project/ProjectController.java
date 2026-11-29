@@ -29,12 +29,11 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/platform/projects")
@@ -58,20 +57,17 @@ public class ProjectController {
         User user = permissionService.requireLogin(request);
         List<ProjectListItem> visibleProjects = projectService.listVisible(user);
         if (visibleProjects.isEmpty()) return ApiResponse.success(List.of());
-        Set<String> visibleProjectIds = new HashSet<>();
-        for (ProjectListItem row : visibleProjects) {
-            visibleProjectIds.add(row.projectId());
-        }
+        Set<String> visibleProjectIds = visibleProjects.stream().map(ProjectListItem::projectId)
+                .collect(Collectors.toSet());
         Map<String, ProjectSessionCounts> sessionCounts = sessionLifecycle.countByProject(user, visibleProjectIds);
-        List<ProjectSummary> projects = new ArrayList<>(visibleProjects.size());
-        for (ProjectListItem row : visibleProjects) {
+        List<ProjectSummary> projects = visibleProjects.stream().map(row -> {
             Project project = row.project();
             var counts = sessionCounts.getOrDefault(row.projectId(), ProjectSessionCounts.EMPTY);
             boolean manageable = projectService.canManage(project, user);
-            projects.add(new ProjectSummary(project, row.entryNodeCount(), counts.active(), counts.cached(),
+            return new ProjectSummary(project, row.entryNodeCount(), counts.total(), counts.cached(),
                     manageable, projectService.canEditContent(project, user),
-                    manageable ? ProjectService.editRevision(project) : null));
-        }
+                    manageable ? ProjectService.editRevision(project) : null);
+        }).toList();
         return ApiResponse.success(projects);
     }
 

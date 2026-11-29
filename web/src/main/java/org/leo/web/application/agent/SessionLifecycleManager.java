@@ -80,7 +80,8 @@ public final class SessionLifecycleManager {
         return expired;
     }
 
-    public record ProjectSessionCounts(int active, int cached) {
+    /** 总数包含缓存会话，实时会话数需扣除缓存。 */
+    public record ProjectSessionCounts(int total, int cached) {
         public static final ProjectSessionCounts EMPTY = new ProjectSessionCounts(0, 0);
     }
 
@@ -92,7 +93,7 @@ public final class SessionLifecycleManager {
             if (projectId != null && projectIds.contains(projectId) && AccessPolicy.canAccessSession(session, user)) {
                 counts.compute(projectId, (id, previous) -> {
                     var current = previous != null ? previous : ProjectSessionCounts.EMPTY;
-                    return new ProjectSessionCounts(current.active() + 1,
+                    return new ProjectSessionCounts(current.total() + 1,
                             current.cached() + (session.isCacheMode() ? 1 : 0));
                 });
             }
