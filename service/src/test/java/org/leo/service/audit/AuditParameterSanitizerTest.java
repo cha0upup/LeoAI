@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.leo.core.util.json.JsonUtil;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -44,6 +45,19 @@ class AuditParameterSanitizerTest {
     }
 
     @Test
+    void keepsNestedKeyConversionAndInsertionOrder() {
+        Map<Object, Object> fields = new LinkedHashMap<>();
+        fields.put(17, "ordinary value");
+        fields.put(null, "unnamed value");
+        fields.put(" Password ", "fixture-secret");
+
+        var result = (Map<?, ?>) AuditParameterSanitizer.sanitize(Map.of("fields", fields)).get("fields");
+
+        assertEquals(List.of("17", "", " Password "), List.copyOf(result.keySet()));
+        assertEquals(List.of("ordinary value", "unnamed value", "***"), List.copyOf(result.values()));
+    }
+
+    @Test
     void handlesNullFieldsAndCyclicParameters() {
         assertTrue(AuditParameterSanitizer.sanitize(null).isEmpty());
         Map<String, Object> params = new LinkedHashMap<>();
@@ -51,11 +65,16 @@ class AuditParameterSanitizerTest {
         params.put(null, "ordinary value");
         params.put("self", params);
         params.put("again", params);
+        List<Object> list = new ArrayList<>();
+        list.add("ordinary value");
+        list.add(list);
+        params.put("list", list);
         Map<String, Object> sanitized = AuditParameterSanitizer.sanitize(params);
         assertNull(sanitized.get("password"));
         assertEquals("ordinary value", sanitized.get(null));
         assertEquals("[truncated]", sanitized.get("self"));
         assertEquals("[truncated]", sanitized.get("again"));
+        assertEquals(List.of("ordinary value", "[truncated]"), sanitized.get("list"));
         assertTrue(JsonUtil.toJsonString(sanitized).contains("[truncated]"));
     }
 

@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -42,12 +43,19 @@ public final class AuditParameterSanitizer {
     }
 
     public static Map<String, Object> sanitize(Map<String, Object> params) {
+        if (params == null) return new LinkedHashMap<>();
+        Set<Object> ancestors = Collections.newSetFromMap(new IdentityHashMap<>());
+        ancestors.add(params);
+        return sanitizeEntries(params, 0, ancestors);
+    }
+
+    private static Map<String, Object> sanitizeEntries(Map<?, ?> params, int depth, Set<Object> ancestors) {
         Map<String, Object> sanitized = new LinkedHashMap<>();
-        if (params != null) {
-            Set<Object> ancestors = Collections.newSetFromMap(new IdentityHashMap<>());
-            ancestors.add(params);
-            params.forEach((key, value) -> sanitized.put(key, sanitizeValue(key, value, 0, ancestors)));
-        }
+        params.forEach((key, value) -> {
+            // 外层保留原参数名，嵌套对象的键沿用字符串化规则。
+            String name = depth == 0 ? (String) key : Objects.toString(key, "");
+            sanitized.put(name, sanitizeValue(name, value, depth, ancestors));
+        });
         return sanitized;
     }
 
@@ -65,12 +73,7 @@ public final class AuditParameterSanitizer {
         if (depth >= MAX_DEPTH || !ancestors.add(value)) return "[truncated]";
         try {
             if (value instanceof Map<?, ?> map) {
-                Map<String, Object> nested = new LinkedHashMap<>();
-                map.forEach((key, item) -> {
-                    String name = key == null ? "" : key.toString();
-                    nested.put(name, sanitizeValue(name, item, depth + 1, ancestors));
-                });
-                return nested;
+                return sanitizeEntries(map, depth + 1, ancestors);
             }
             return ((List<?>) value).stream()
                     .map(item -> sanitizeValue(fieldName, item, depth + 1, ancestors)).toList();
