@@ -92,6 +92,26 @@ class BoundedTtlCacheTest {
         assertEquals("new", cache.get("live"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"10, true", "11, false"})
+    void readAndBothCleanupPathsAgreeAtTheExpiryBoundary(long elapsed, boolean expectedPresent) {
+        AtomicLong now = new AtomicLong(0);
+        BoundedTtlCache<String> cache = new BoundedTtlCache<>(10, 10, TimeUnit.MILLISECONDS,
+                BoundedTtlCache.EvictionOrder.INSERTION, now::get);
+        cache.put("first", "first");
+        cache.put("second", "second");
+
+        now.set(elapsed);
+        assertEquals(expectedPresent ? "first" : null, cache.get("first"));
+        cache.put("new", "new");
+        assertEquals(expectedPresent ? 3 : 1, cache.size());
+
+        now.addAndGet(elapsed);
+        cache.evictExpired();
+        assertEquals(expectedPresent ? 1 : 0, cache.size());
+        assertEquals(expectedPresent ? "new" : null, cache.get("new"));
+    }
+
     @Test
     void concurrentWritesAndReadsRespectCapacity() throws Exception {
         BoundedTtlCache<Integer> cache = new BoundedTtlCache<>(16, 1, TimeUnit.MINUTES);

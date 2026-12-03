@@ -21,7 +21,6 @@ public final class BoundedTtlCache<T> {
 
     private static final int EVICT_SAMPLE = 8;
 
-    private final int maxSize;
     private final long ttlMillis;
     private final LongSupplier clock;
     private final LinkedHashMap<String, CacheEntry<T>> store;
@@ -35,13 +34,12 @@ public final class BoundedTtlCache<T> {
     }
 
     public BoundedTtlCache(int maxSize, long ttl, TimeUnit unit, EvictionOrder order, LongSupplier clock) {
-        this.maxSize = maxSize;
         this.ttlMillis = unit.toMillis(ttl);
         this.clock = Objects.requireNonNull(clock);
         this.store = new LinkedHashMap<>(maxSize, 0.75f, Objects.requireNonNull(order) == EvictionOrder.ACCESS) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<String, CacheEntry<T>> eldest) {
-                return size() > BoundedTtlCache.this.maxSize;
+                return size() > maxSize;
             }
         };
     }
@@ -49,7 +47,10 @@ public final class BoundedTtlCache<T> {
     public synchronized T get(String key) {
         CacheEntry<T> entry = store.get(key);
         if (entry == null) return null;
-        if (clock.getAsLong() > entry.expiresAt()) { store.remove(key); return null; }
+        if (entry.isExpiredAt(clock.getAsLong())) {
+            store.remove(key);
+            return null;
+        }
         return entry.value();
     }
 
@@ -69,7 +70,7 @@ public final class BoundedTtlCache<T> {
     /** 供持有大型临时制品的调用方主动释放全部过期条目。 */
     public synchronized void evictExpired() {
         long now = clock.getAsLong();
-        store.values().removeIf(entry -> now > entry.expiresAt());
+        store.values().removeIf(entry -> entry.isExpiredAt(now));
     }
 
     // ── 私有 ─────────────────────────────────────────────────────────────────
@@ -89,11 +90,16 @@ public final class BoundedTtlCache<T> {
     private void evictExpiredSample() {
         if (store.isEmpty()) return;
         long now = clock.getAsLong();
-        var it = store.values().iterator();
-        for (int checked = 0; it.hasNext() && checked < EVICT_SAMPLE; checked++) {
-            if (now > it.next().expiresAt()) it.remove();
+        var entries = store.values().iterator();
+        for (int checked = 0; entries.hasNext() && checked < EVICT_SAMPLE; checked++) {
+            if (entries.next().isExpiredAt(now)) entries.remove();
         }
     }
 
-    private record CacheEntry<T>(T value, long expiresAt) {}
+    private record CacheEntry<T>(T value, long expiresAt) {
+        boolean isExpiredAt(long now) {
+            // 截止时刻本身仍有效，读取与清理使用同一边界。
+            return now > expiresAt;
+        }
+    }
 }
