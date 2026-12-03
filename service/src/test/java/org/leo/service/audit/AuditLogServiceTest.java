@@ -69,6 +69,24 @@ class AuditLogServiceTest {
         }
     }
 
+    @Test
+    void omittedDaysKeepsAllOperationHistoryAndAFilledSevenDayTrend() {
+        when(mapper.countAuditLogsByDay("2025-12-27 00:00:00", "2026-01-03 00:00:00"))
+                .thenReturn(List.of(new DailyCount("2026-01-02", 3L)));
+        var today = LocalDate.of(2026, 1, 2);
+        List<AuditTrendDay> trend;
+        try (var clock = mockStatic(LocalDate.class, CALLS_REAL_METHODS)) {
+            clock.when(LocalDate::now).thenReturn(today);
+            logs.getOperationStatistics(null);
+            trend = logs.getTrendStatistics(null);
+        }
+
+        verify(mapper).countAuditLogsByOperationType(null, null);
+        assertEquals(7, trend.size());
+        assertEquals(new AuditTrendDay("12-27", "2025-12-27", 0), trend.get(0));
+        assertEquals(new AuditTrendDay("01-02", "2026-01-02", 3), trend.get(6));
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {0, -1})
     void rejectsNonPositiveRetentionWithoutDeletingLogs(int days) {

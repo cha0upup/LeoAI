@@ -34,6 +34,7 @@ public class AuditLogService {
     private static final DateTimeFormatter DAY_KEY_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DAY_LABEL_FORMAT = DateTimeFormatter.ofPattern("MM-dd");
     private static final int RECENT_DAYS = 7;
+    private static final int MAX_STATISTICS_DAYS = 90;
 
     public AuditLogService(AuditLogMapper auditLogMapper) {
         this.auditLogMapper = auditLogMapper;
@@ -134,6 +135,7 @@ public class AuditLogService {
 
     public List<Map<String, Object>> getOperationStatistics(Integer days) {
         List<Map<String, Object>> rows;
+        // 操作分布未指定天数时统计全部历史，趋势图仍使用默认范围。
         if (days == null) {
             rows = auditLogMapper.countAuditLogsByOperationType(null, null);
         } else {
@@ -155,9 +157,8 @@ public class AuditLogService {
             }
         }
 
-        List<AuditTrendDay> trend = new ArrayList<>(window.days());
-        for (int i = 0; i < window.days(); i++) {
-            LocalDate day = window.start().plusDays(i);
+        List<AuditTrendDay> trend = new ArrayList<>();
+        for (LocalDate day = window.startInclusive(); day.isBefore(window.endExclusive()); day = day.plusDays(1)) {
             String dayKey = DAY_KEY_FORMAT.format(day);
             trend.add(new AuditTrendDay(DAY_LABEL_FORMAT.format(day), dayKey, countsByDay.getOrDefault(dayKey, 0)));
         }
@@ -226,18 +227,19 @@ public class AuditLogService {
     }
 
     private static StatisticsWindow statisticsWindow(Integer days) {
-        int dayCount = days == null || days <= 0 ? RECENT_DAYS : Math.min(days, 90);
-        return new StatisticsWindow(LocalDate.now().minusDays(dayCount - 1L), dayCount);
+        int dayCount = days == null || days <= 0 ? RECENT_DAYS : Math.min(days, MAX_STATISTICS_DAYS);
+        LocalDate endExclusive = LocalDate.now().plusDays(1);
+        return new StatisticsWindow(endExclusive.minusDays(dayCount), endExclusive);
     }
 
     /** 按应用时区统计完整日历日，含当天，不含次日零点。 */
-    private record StatisticsWindow(LocalDate start, int days) {
+    private record StatisticsWindow(LocalDate startInclusive, LocalDate endExclusive) {
         String startTime() {
-            return startOfDay(start);
+            return startOfDay(startInclusive);
         }
 
         String endExclusiveTime() {
-            return startOfDay(start.plusDays(days));
+            return startOfDay(endExclusive);
         }
     }
 
