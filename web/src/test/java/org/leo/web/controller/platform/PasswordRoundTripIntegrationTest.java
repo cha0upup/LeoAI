@@ -102,7 +102,7 @@ class PasswordRoundTripIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void preservesEveryPasswordCharacterAcrossCreationResetUpdateChangeAndLogin(boolean ai) throws Exception {
+    void preservesPasswordCharactersAndTracksWhenTheUserMustChangeIt(boolean ai) throws Exception {
         String password = "\t 密码-fixture-口令 \t";
         createUser(password, ai);
         assertLogin("member", password);
@@ -112,7 +112,14 @@ class PasswordRoundTripIntegrationTest {
         mvc.perform(body("/platform/admin/users/reset-password",
                         Map.of("userId", userId, "newPassword", reset)).session(adminSession))
                 .andExpect(status().isOk());
-        assertLogin("member", reset);
+        MockHttpSession memberSession = assertLogin("member", reset);
+
+        String changed = "\t" + password + "-self-change ";
+        mvc.perform(body("/platform/user/change-password",
+                        Map.of("oldPassword", reset, "newPassword", changed)).session(memberSession))
+                .andExpect(status().isOk());
+        assertEquals(0, users.getUserById(userId).getPasswordChangeRequired());
+        assertLogin("member", changed);
 
         String updated = " " + password + "-updated\t";
         if (ai) assertEquals(true, tools.updateUser(userId, null, updated, null, null, null, null, null, null).get("success"));
@@ -120,14 +127,8 @@ class PasswordRoundTripIntegrationTest {
                             Map.of("userId", userId, "password", updated,
                                     "accountRevision", users.getUserById(userId).getAccountRevision())).session(adminSession))
                     .andExpect(status().isOk());
-        MockHttpSession memberSession = assertLogin("member", updated);
-
-        String changed = "\t" + password + "-self-change ";
-        mvc.perform(body("/platform/user/change-password",
-                        Map.of("oldPassword", updated, "newPassword", changed)).session(memberSession))
-                .andExpect(status().isOk());
-        assertEquals(0, users.getUserById(userId).getPasswordChangeRequired());
-        assertLogin("member", changed);
+        assertEquals(1, users.getUserById(userId).getPasswordChangeRequired());
+        assertLogin("member", updated);
     }
 
     @ParameterizedTest

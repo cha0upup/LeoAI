@@ -167,13 +167,12 @@ public class UserController {
         user.setUserName(targetName);
         user.setPrivilege(targetPrivilege);
         user.setTeamId(targetTeamId);
-        user.setPassword(PasswordUtil.hash(input.password));
+        setTemporaryPassword(user, input.password);
         user.setStatus(normalizeStatus((Integer) input.status, 1));
         user.setEmail(input.email);
         user.setPhone(input.phone);
         user.setRemark(input.remark);
         user.setLoginCount(0);
-        user.setPasswordChangeRequired(1);
 
         return userService.addUser(user) ? ApiResponse.success() : ApiResponse.error("创建用户失败");
     }
@@ -242,15 +241,14 @@ public class UserController {
             target.setUserName(newName);
         }
 
-        String newPwd = getRawString(params, "password");
-        if (newPwd != null && !newPwd.isEmpty()) {
+        String newPassword = getRawString(params, "password");
+        if (newPassword != null && !newPassword.isEmpty()) {
             try {
-                passwordPolicy.validate(newPwd);
+                passwordPolicy.validate(newPassword);
             } catch (IllegalArgumentException e) {
                 return ApiResponse.badRequest(e.getMessage());
             }
-            target.setPassword(PasswordUtil.hash(newPwd));
-            target.setPasswordChangeRequired(1);
+            setTemporaryPassword(target, newPassword);
         }
 
         String newPrivilege = getString(params, "privilege");
@@ -327,8 +325,7 @@ public class UserController {
             return ApiResponse.forbidden("无权重置密码");
         }
 
-        target.setPassword(PasswordUtil.hash(newPassword));
-        target.setPasswordChangeRequired(1);
+        setTemporaryPassword(target, newPassword);
         boolean ok = userService.updateUser(target);
         return ok ? ApiResponse.success() : ApiResponse.conflict("账号信息已变化，请刷新后重试");
     }
@@ -360,6 +357,12 @@ public class UserController {
     }
 
     // ── 私有工具 ─────────────────────────────────────────────────────────────────
+
+    /** 管理员设置或重置密码后，用户需在下次登录时自行改密。 */
+    private static void setTemporaryPassword(User user, String password) {
+        user.setPassword(PasswordUtil.hash(password));
+        user.setPasswordChangeRequired(1);
+    }
 
     private List<Map<String, Object>> directoryEntries(List<User> users) {
         if (users == null) return List.of();
