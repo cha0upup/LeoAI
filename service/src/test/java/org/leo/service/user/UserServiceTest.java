@@ -2,6 +2,7 @@ package org.leo.service.user;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -12,6 +13,7 @@ import org.mockito.ArgumentCaptor;
 import java.util.List;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -122,6 +124,56 @@ class UserServiceTest {
         assertEquals("userId不能为空",
                 assertThrows(IllegalArgumentException.class, () -> users.deleteUser(user)).getMessage());
         verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void requiresASignedInCallerWithAManagementRole() {
+        User member = account("normal", "team-1");
+
+        assertEquals("未登录",
+                assertThrows(SecurityException.class, () -> users.checkCreatePermission(null, "normal", "team-1")).getMessage());
+        assertEquals("未登录",
+                assertThrows(SecurityException.class, () -> users.checkDeletePermission(null, member)).getMessage());
+        assertEquals("无权创建用户",
+                assertThrows(SecurityException.class, () -> users.checkCreatePermission(member, "normal", "team-1")).getMessage());
+        assertEquals("无权删除用户",
+                assertThrows(SecurityException.class, () -> users.checkDeletePermission(member, member)).getMessage());
+    }
+
+    @Test
+    void allowsAdministratorsToManageAccountsAcrossTeamsAndLeadersToManageTheirOwnMembers() {
+        User admin = account("admin", null);
+        User leader = account("leader", "team-1");
+        User member = account("normal", "team-1");
+        User otherLeader = account("leader", "team-2");
+
+        assertDoesNotThrow(() -> users.checkCreatePermission(admin, "leader", "team-2"));
+        assertDoesNotThrow(() -> users.checkDeletePermission(admin, otherLeader));
+        assertDoesNotThrow(() -> users.checkCreatePermission(leader, "normal", "team-1"));
+        assertDoesNotThrow(() -> users.checkDeletePermission(leader, member));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "leader, team-1, 队长只能创建普通用户, 队长只能删除普通用户",
+            "normal, team-2, 队长只能在自己的团队内创建用户, 队长只能删除自己团队内的用户",
+            "normal, , 队长只能在自己的团队内创建用户, 队长只能删除自己团队内的用户"
+    })
+    void keepsTheReasonsForDenyingLeaderActions(String privilege, String team, String createError, String deleteError) {
+        User leader = account("leader", "team-1");
+        User target = account(privilege, team);
+
+        assertEquals(createError,
+                assertThrows(SecurityException.class, () -> users.checkCreatePermission(leader, privilege, team)).getMessage());
+        assertEquals(deleteError,
+                assertThrows(SecurityException.class, () -> users.checkDeletePermission(leader, target)).getMessage());
+    }
+
+    private static User account(String privilege, String team) {
+        User user = new User();
+        user.setPrivilege(privilege);
+        user.setTeamId(team);
+        return user;
     }
 
     private static Stream<User> invalidSnapshots() {

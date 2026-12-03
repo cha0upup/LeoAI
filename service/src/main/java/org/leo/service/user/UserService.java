@@ -126,19 +126,18 @@ public class UserService {
      */
     public void checkCreatePermission(User caller, String targetPrivilege, String targetTeamId) {
         if (caller == null) throw new SecurityException("未登录");
-        if (PRIVILEGE_ADMIN.equals(caller.getPrivilege())) return;
-        if (PRIVILEGE_LEADER.equals(caller.getPrivilege())) {
-            if (!PRIVILEGE_NORMAL.equals(targetPrivilege)) {
-                throw new SecurityException("队长只能创建普通用户");
-            }
-            String leaderTeam = caller.getTeamId();
-            if (leaderTeam == null || leaderTeam.isBlank()
-                    || !leaderTeam.equals(targetTeamId)) {
-                throw new SecurityException("队长只能在自己的团队内创建用户");
-            }
-            return;
+        String privilege = caller.getPrivilege();
+        if (PRIVILEGE_ADMIN.equals(privilege)) return;
+        if (!PRIVILEGE_LEADER.equals(privilege)) {
+            throw new SecurityException("无权创建用户");
         }
-        throw new SecurityException("无权创建用户");
+        if (!PRIVILEGE_NORMAL.equals(targetPrivilege)) {
+            throw new SecurityException("队长只能创建普通用户");
+        }
+        String leaderTeam = caller.getTeamId();
+        if (leaderTeam == null || leaderTeam.isBlank() || !leaderTeam.equals(targetTeamId)) {
+            throw new SecurityException("队长只能在自己的团队内创建用户");
+        }
     }
 
     /**
@@ -148,18 +147,18 @@ public class UserService {
      */
     public void checkDeletePermission(User caller, User target) {
         if (caller == null) throw new SecurityException("未登录");
-        if (PRIVILEGE_ADMIN.equals(caller.getPrivilege())) return;
-        if (PRIVILEGE_LEADER.equals(caller.getPrivilege())) {
-            if (!PRIVILEGE_NORMAL.equals(target.getPrivilege())) {
-                throw new SecurityException("队长只能删除普通用户");
-            }
-            String leaderTeam = caller.getTeamId();
-            if (leaderTeam == null || !leaderTeam.equals(target.getTeamId())) {
-                throw new SecurityException("队长只能删除自己团队内的用户");
-            }
-            return;
+        String privilege = caller.getPrivilege();
+        if (PRIVILEGE_ADMIN.equals(privilege)) return;
+        if (!PRIVILEGE_LEADER.equals(privilege)) {
+            throw new SecurityException("无权删除用户");
         }
-        throw new SecurityException("无权删除用户");
+        if (!PRIVILEGE_NORMAL.equals(target.getPrivilege())) {
+            throw new SecurityException("队长只能删除普通用户");
+        }
+        String leaderTeam = caller.getTeamId();
+        if (leaderTeam == null || !leaderTeam.equals(target.getTeamId())) {
+            throw new SecurityException("队长只能删除自己团队内的用户");
+        }
     }
 
     // ── 私有工具 ─────────────────────────────────────────────────────────────────
