@@ -78,6 +78,31 @@ class ProjectControllerTest {
         verifyNoInteractions(sessionLifecycle);
     }
 
+    @Test
+    void returnsTheSameConflictForAnOldDraftAndAConcurrentWrite() {
+        Project stored = project("project-1");
+        Project draft = project("project-1");
+        draft.setProjectName("编辑后的项目");
+        when(projectService.findById("project-1")).thenReturn(stored);
+        when(projectService.canView(stored, user)).thenReturn(true);
+        when(projectService.canManage(stored, user)).thenReturn(true);
+
+        ApiException oldDraft = assertThrows(ApiException.class,
+                () -> controller.updateProject(request, draft, "old-revision"));
+        verify(projectService, never()).update(stored, draft, user);
+
+        when(projectService.update(stored, draft, user)).thenReturn(null);
+        String revision = ProjectService.editRevision(stored);
+        ApiException concurrentWrite = assertThrows(ApiException.class,
+                () -> controller.updateProject(request, draft, revision));
+        verify(projectService).update(stored, draft, user);
+
+        assertEquals(409, oldDraft.getCode());
+        assertEquals(409, concurrentWrite.getCode());
+        assertEquals("项目资料已变化，请刷新后核对再保存", oldDraft.getMessage());
+        assertEquals(oldDraft.getMessage(), concurrentWrite.getMessage());
+    }
+
     private static Project project(String projectId) {
         Project project = new Project();
         project.setProjectId(projectId);

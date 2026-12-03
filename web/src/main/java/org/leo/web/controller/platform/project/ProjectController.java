@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @RestController
@@ -75,13 +76,7 @@ public class ProjectController {
     public Map<String, Object> createProject(HttpServletRequest request,
                                               @RequestBody Project input) {
         User user = permissionService.requireLogin(request);
-        try {
-            return ApiResponse.success(projectService.create(input, user));
-        } catch (SecurityException error) {
-            throw ApiException.forbidden(error.getMessage());
-        } catch (IllegalArgumentException error) {
-            throw ApiException.badRequest(error.getMessage());
-        }
+        return ApiResponse.success(writeProjectMetadata(() -> projectService.create(input, user)));
     }
 
     @PostMapping("/update")
@@ -97,15 +92,9 @@ public class ProjectController {
         if (!ProjectService.editRevision(project).equals(revision)) {
             throw ApiException.conflict(conflictMessage);
         }
-        try {
-            Project updated = projectService.update(project, input, user);
-            if (updated == null) throw ApiException.conflict(conflictMessage);
-            return ApiResponse.success(updated);
-        } catch (SecurityException error) {
-            throw ApiException.forbidden(error.getMessage());
-        } catch (IllegalArgumentException error) {
-            throw ApiException.badRequest(error.getMessage());
-        }
+        Project updated = writeProjectMetadata(() -> projectService.update(project, input, user));
+        if (updated == null) throw ApiException.conflict(conflictMessage);
+        return ApiResponse.success(updated);
     }
 
     @PostMapping("/archive")
@@ -215,6 +204,16 @@ public class ProjectController {
         projectReads.listMemberships(agentIds, user).forEach((agentId, projects) ->
                 result.put(agentId, projects.stream().map(ProjectMembershipSummary::new).toList()));
         return ApiResponse.success(result);
+    }
+
+    private static Project writeProjectMetadata(Supplier<Project> write) {
+        try {
+            return write.get();
+        } catch (SecurityException error) {
+            throw ApiException.forbidden(error.getMessage());
+        } catch (IllegalArgumentException error) {
+            throw ApiException.badRequest(error.getMessage());
+        }
     }
 
     private Project requireManageable(String projectId, User user) {
