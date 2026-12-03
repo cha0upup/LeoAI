@@ -26,9 +26,10 @@ public class ApiException extends RuntimeException {
                          Map<String, Object> details) {
         super(message);
         this.httpStatus = httpStatus;
-        this.details = details == null
+        // 有明细时复制外层映射，保留字段顺序和显式的 null 值。
+        this.details = details == null || details.isEmpty()
                 ? Map.of()
-                : Collections.unmodifiableMap(new LinkedHashMap<String, Object>(details));
+                : Collections.unmodifiableMap(new LinkedHashMap<>(details));
     }
 
     public int getCode() {
@@ -79,7 +80,7 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, message);
     }
 
-    /** A public message plus a cause retained for server-side diagnosis. */
+    /** 对外返回公开提示，原始异常仅用于服务端排查。 */
     public static ApiException serverError(String message, Throwable cause) {
         ApiException error = serverError(message);
         error.initCause(cause);

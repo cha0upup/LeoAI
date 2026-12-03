@@ -24,4 +24,13 @@ class ApiResponseTest {
         assertEquals(Map.of("code", 429, "msg", "error"), ApiResponse.error(429, null));
         assertEquals(Map.of("code", 429, "msg", ""), ApiResponse.error(429, ""));
     }
+
+    @Test
+    void letsCallersAttachFieldsWithoutChangingOtherResponses() {
+        var response = ApiResponse.conflict("已变化");
+        response.put("revision", 7);
+
+        assertEquals(Map.of("code", 409, "msg", "已变化", "revision", 7), response);
+        assertEquals(Map.of("code", 409, "msg", "已变化"), ApiResponse.conflict("已变化"));
+    }
 }
