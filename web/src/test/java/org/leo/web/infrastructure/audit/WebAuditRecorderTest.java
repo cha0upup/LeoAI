@@ -25,12 +25,35 @@ class WebAuditRecorderTest {
     private final WebAuditRecorder audit = new WebAuditRecorder(logs, policy);
 
     @Test
+    void skipsIdentityReadAndWriteUnlessThePolicyAcceptsTheAuditEntry() {
+        AbstractAgentNode node = mock(AbstractAgentNode.class);
+        audit.logOperation(node, "TEST", "test", "/test", null, 200, "ok", null, null, "ip");
+        audit.logSystemOperation(null, "TEST", "test", "/test", null,
+                200, "ok", null, null, "127.0.0.1", false);
+        verify(policy, times(2)).shouldRecord("TEST", false);
+        verifyNoInteractions(node, logs);
+
+        when(policy.shouldRecord("TEST", true)).thenReturn(true);
+        audit.logSystemOperation(null, "TEST", "test", "/test", null, 200, "ok", null, null, "ip", true);
+        verify(policy).shouldRecord("TEST", true);
+        verify(logs).insertAuditLog(any(AuditLog.class));
+    }
+
+    @Test
+    void preservesTheCallerResultWhenAnAuditWriteFails() {
+        when(policy.shouldRecord("TEST", false)).thenReturn(true);
+        when(logs.insertAuditLog(any(AuditLog.class))).thenThrow(new IllegalStateException("fixture write failed"));
+
+        assertDoesNotThrow(() -> audit.logOperation(null, "TEST", "test", "/test", null,
+                200, "ok", null, null, "ip"));
+        assertDoesNotThrow(() -> audit.logSystemOperation(null, "TEST", "test", "/test", null,
+                200, "ok", null, null, "ip", false));
+        verify(logs, times(2)).insertAuditLog(any(AuditLog.class));
+    }
+
+    @Test
     void recordedAuditEntriesShareRedactionAndKeepTheirIdentity() {
         when(policy.shouldRecord("TEST", false)).thenReturn(true);
-        audit.logSystemOperation(null, "IGNORED", "test", "/test", null,
-                200, "ok", null, null, "127.0.0.1", false);
-        verifyNoInteractions(logs);
-
         User user = new User();
         user.setUserId("user");
         user.setUserName("name");
