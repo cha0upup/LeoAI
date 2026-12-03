@@ -21,29 +21,27 @@ public class StaticResourceCacheFilter extends OncePerRequestFilter {
     static final String HASHED_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
     @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String method = request.getMethod();
+        return !"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method);
+    }
+
+    @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
-        if (isCacheableRequest(request)) {
-            applyCacheHeaders(requestPath(request), response);
-        }
+        applyCacheHeaders(requestPath(request), response);
         filterChain.doFilter(request, response);
     }
 
     private static void applyCacheHeaders(String requestPath, HttpServletResponse response) {
         if (requestPath.startsWith("/assets/")) {
             response.setHeader(HttpHeaders.CACHE_CONTROL, HASHED_ASSET_CACHE_CONTROL);
-            return;
+        } else if (isSpaEntryRequest(requestPath)) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, HTML_CACHE_CONTROL);
+            response.setHeader(HttpHeaders.PRAGMA, "no-cache");
+            response.setDateHeader(HttpHeaders.EXPIRES, 0L);
         }
-        if (!isSpaEntryRequest(requestPath)) return;
-        response.setHeader(HttpHeaders.CACHE_CONTROL, HTML_CACHE_CONTROL);
-        response.setHeader(HttpHeaders.PRAGMA, "no-cache");
-        response.setDateHeader(HttpHeaders.EXPIRES, 0L);
-    }
-
-    private static boolean isCacheableRequest(HttpServletRequest request) {
-        return "GET".equalsIgnoreCase(request.getMethod())
-                || "HEAD".equalsIgnoreCase(request.getMethod());
     }
 
     private static String requestPath(HttpServletRequest request) {
@@ -59,6 +57,7 @@ public class StaticResourceCacheFilter extends OncePerRequestFilter {
         if (requestPath.startsWith("/platform/") || requestPath.startsWith("/agent-node/")) {
             return false;
         }
+        // 只用最后一段判断文件扩展名，路由的上级路径可以带点。
         return requestPath.indexOf('.', requestPath.lastIndexOf('/') + 1) < 0;
     }
 }

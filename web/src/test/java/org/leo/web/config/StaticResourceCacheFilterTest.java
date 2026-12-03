@@ -1,6 +1,8 @@
 package org.leo.web.config;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -13,11 +15,12 @@ class StaticResourceCacheFilterTest {
 
     private final StaticResourceCacheFilter filter = new StaticResourceCacheFilter();
 
-    @Test
-    void preventsCachingTheRootAndSpaRoutes() throws Exception {
-        assertHtmlIsNotCached("/");
-        assertHtmlIsNotCached("/index.html");
-        assertHtmlIsNotCached("/main/team.v2/settings");
+    @ParameterizedTest
+    @ValueSource(strings = {"GET", "HEAD"})
+    void preventsCachingTheRootAndSpaRoutes(String method) throws Exception {
+        assertHtmlIsNotCached(method, "", "/");
+        assertHtmlIsNotCached(method, "", "/index.html");
+        assertHtmlIsNotCached(method, "/leo", "/main/team.v2/settings");
     }
 
     @Test
@@ -40,17 +43,18 @@ class StaticResourceCacheFilterTest {
         assertEquals("public, max-age=31536000, immutable", response.getHeader(HttpHeaders.CACHE_CONTROL));
     }
 
-    @Test
-    void leavesNonReadRequestsUnchanged() throws Exception {
-        MockHttpServletResponse response = filter("POST", "", "/index.html");
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "OPTIONS"})
+    void leavesNonReadRequestsUnchanged(String method) throws Exception {
+        MockHttpServletResponse response = filter(method, "", "/index.html");
 
         assertNull(response.getHeader(HttpHeaders.CACHE_CONTROL));
         assertNull(response.getHeader(HttpHeaders.PRAGMA));
         assertNull(response.getHeader(HttpHeaders.EXPIRES));
     }
 
-    private void assertHtmlIsNotCached(String path) throws Exception {
-        MockHttpServletResponse response = filter(path);
+    private void assertHtmlIsNotCached(String method, String contextPath, String path) throws Exception {
+        MockHttpServletResponse response = filter(method, contextPath, path);
         assertEquals("no-cache, no-store, must-revalidate", response.getHeader(HttpHeaders.CACHE_CONTROL), path);
         assertEquals("no-cache", response.getHeader(HttpHeaders.PRAGMA));
         assertEquals("Thu, 01 Jan 1970 00:00:00 GMT", response.getHeader(HttpHeaders.EXPIRES));
