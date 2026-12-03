@@ -63,6 +63,22 @@ class AuditLogControllerTest {
         when(permissions.requireLogin(any())).thenReturn(new User());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/cleanup", "/delete", "/delete-filtered"})
+    void rejectsGetForAuditWriteEndpointsWithoutDispatchingTheOperation(String suffix) throws Exception {
+        var logs = mock(AuditLogService.class);
+        var policy = mock(AuditPolicyService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new AuditLogController(logs, policy, permissions, auditRecorder))
+                .setControllerAdvice(new GlobalExceptionHandler(), new ApiResponseStatusAdvice()).build();
+
+        mvc.perform(get("/platform/admin/audit-logs" + suffix))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(header().string("Allow", "POST"))
+                .andExpect(jsonPath("$.code").value(405));
+
+        verifyNoInteractions(logs, policy, auditRecorder);
+    }
+
     @Test
     void summaryPageProjectsListFieldsAndAggregatesTheSameFilteredRows(@TempDir Path temp) throws Exception {
         var source = SqliteTestDatabase.create(temp.resolve("audit-summary.db"));
@@ -366,7 +382,7 @@ class AuditLogControllerTest {
     }
 
     @Test
-    void modeUpdateReturnsTheOrderedOptionsAndRecordsTheCanonicalMode() throws Exception {
+    void modePathSupportsReadingAndUpdatingTheAuditMode() throws Exception {
         var config = mock(SystemConfigService.class);
         when(config.getString(AuditPolicyService.CONFIG_KEY_AUDIT_MODE, AuditPolicyService.MODE_ON))
                 .thenReturn(AuditPolicyService.MODE_ON);
@@ -374,6 +390,12 @@ class AuditLogControllerTest {
         var mvc = MockMvcBuilders.standaloneSetup(
                 new AuditLogController(mock(AuditLogService.class), policy, permissions, auditRecorder)).build();
         String path = "/platform/admin/audit-logs/mode";
+
+        mvc.perform(get(path))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.mode").value("on"));
+        verify(config, never()).setString(anyString(), anyString(), anyString());
+        verifyNoInteractions(auditRecorder);
 
         mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\" OFF \"}"))
                 .andExpect(status().isOk())

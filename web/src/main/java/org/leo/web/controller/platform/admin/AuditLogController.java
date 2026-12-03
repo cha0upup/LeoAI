@@ -12,10 +12,11 @@ import org.leo.web.security.PermissionService;
 import org.leo.web.util.AuditLogUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -38,7 +39,6 @@ public class AuditLogController {
     
     private static final Logger logger = LoggerFactory.getLogger(AuditLogController.class);
     
-    // 参数名常量
     private static final String PARAM_LOG_ID = "logId";
     private static final String PARAM_USER_ID = "userId";
     private static final String PARAM_AGENT_ID = "agentId";
@@ -59,8 +59,7 @@ public class AuditLogController {
     private static final String PARAM_DAYS = "days";
     private static final String PARAM_TEAM_ID = "teamId";
     
-    // 默认值常量
-    private static final int DEFAULT_DAYS = 30;
+    private static final int DEFAULT_RETENTION_DAYS = 30;
     
     private final AuditLogService auditLogService;
     private final AuditPolicyService auditPolicyService;
@@ -85,7 +84,7 @@ public class AuditLogController {
     /**
      * 获取审计记录模式。
      */
-    @RequestMapping(value = "/mode", method = RequestMethod.GET)
+    @GetMapping("/mode")
     public HashMap<String, Object> getAuditMode() {
         return auditResponse("获取审计模式失败", () -> {
             String mode = auditPolicyService.getMode();
@@ -96,7 +95,7 @@ public class AuditLogController {
     /**
      * 更新审计记录模式。
      */
-    @RequestMapping(value = "/mode", method = RequestMethod.POST)
+    @PostMapping("/mode")
     public HashMap<String, Object> updateAuditMode(@RequestBody HashMap<String, Object> params,
                                                    HttpServletRequest request) {
         String requestedMode = textParam(params, "mode");
@@ -115,7 +114,7 @@ public class AuditLogController {
             String newMode = auditPolicyService.updateMode(validMode);
             String label = auditPolicyService.getModeLabel(newMode);
 
-            HashMap<String, Object> auditParams = new HashMap<String, Object>();
+            HashMap<String, Object> auditParams = new HashMap<>();
             auditParams.put("oldMode", oldMode);
             auditParams.put("newMode", newMode);
             auditParams.put("newModeLabel", label);
@@ -133,7 +132,7 @@ public class AuditLogController {
     /**
      * 返回审计日志摘要及同一筛选范围的成功和失败数。
      */
-    @RequestMapping(value = "", method = RequestMethod.GET)
+    @GetMapping("")
     public HashMap<String, Object> getAllAuditLogs(@RequestParam Map<String, String> params) {
         return auditResponse("获取审计日志列表失败", () -> {
             AuditLogQuery query = buildQuery(params, integerParam(params, PARAM_LIMIT), integerParam(params, PARAM_OFFSET));
@@ -144,7 +143,7 @@ public class AuditLogController {
     /**
      * 根据ID获取单条审计日志
      */
-    @RequestMapping(value = "/detail", method = RequestMethod.GET)
+    @GetMapping("/detail")
     public HashMap<String, Object> getAuditLogById(@RequestParam(PARAM_LOG_ID) String logId) {
         return auditResponse("获取审计日志详情失败", () -> {
             if (logId == null || logId.isBlank()) {
@@ -160,29 +159,29 @@ public class AuditLogController {
         });
     }
     
-    @RequestMapping(value = "/statistics/user", method = RequestMethod.GET)
+    @GetMapping("/statistics/user")
     public HashMap<String, Object> getUserStatistics(@RequestParam(PARAM_USER_ID) String userId) {
         return subjectStatistics(userId, PARAM_USER_ID, "用户", auditLogService::getUserStatistics);
     }
 
-    @RequestMapping(value = "/statistics/team", method = RequestMethod.GET)
+    @GetMapping("/statistics/team")
     public HashMap<String, Object> getTeamStatistics(@RequestParam(PARAM_TEAM_ID) String teamId) {
         return subjectStatistics(teamId, PARAM_TEAM_ID, "团队", auditLogService::getTeamStatistics);
     }
 
-    @RequestMapping(value = "/statistics/agent", method = RequestMethod.GET)
+    @GetMapping("/statistics/agent")
     public HashMap<String, Object> getAgentStatistics(@RequestParam(PARAM_AGENT_ID) String agentId) {
         return subjectStatistics(agentId, PARAM_AGENT_ID, "主机", auditLogService::getAgentStatistics);
     }
 
-    @RequestMapping(value = "/statistics/operations", method = RequestMethod.GET)
+    @GetMapping("/statistics/operations")
     public HashMap<String, Object> getOperationStatistics(
             @RequestParam(value = PARAM_DAYS, required = false) Integer days) {
         return auditResponse("获取操作类型审计统计失败",
                 () -> ApiResponse.success(auditLogService.getOperationStatistics(days)));
     }
 
-    @RequestMapping(value = "/statistics/trend", method = RequestMethod.GET)
+    @GetMapping("/statistics/trend")
     public HashMap<String, Object> getTrendStatistics(
             @RequestParam(value = PARAM_DAYS, required = false) Integer days) {
         return auditResponse("获取审计趋势统计失败",
@@ -192,21 +191,22 @@ public class AuditLogController {
     /**
      * 删除指定天数之前的旧日志
      */
-    @RequestMapping(value = "/cleanup", method = RequestMethod.POST)
+    @PostMapping("/cleanup")
     public HashMap<String, Object> cleanupOldAuditLogs(@RequestBody HashMap<String, Object> params,
                                                        HttpServletRequest request) {
-        Object retention = params != null && params.containsKey(PARAM_DAYS) ? params.get(PARAM_DAYS) : DEFAULT_DAYS;
+        // 省略天数才使用默认值，显式传入 null 仍视为无效。
+        Object retention = params == null ? DEFAULT_RETENTION_DAYS : params.getOrDefault(PARAM_DAYS, DEFAULT_RETENTION_DAYS);
         if (!(retention instanceof Integer days) || days <= 0) {
             return ApiResponse.badRequest("days 必须是正整数");
         }
         return auditResponse("清理审计日志失败", () -> {
             Integer deleted = auditLogService.deleteOldAuditLogs(days);
             
-            HashMap<String, Object> data = new HashMap<String, Object>();
+            HashMap<String, Object> data = new HashMap<>();
             data.put("deleted", deleted != null ? deleted : 0);
             data.put("days", days);
 
-            HashMap<String, Object> auditParams = new HashMap<String, Object>();
+            HashMap<String, Object> auditParams = new HashMap<>();
             auditParams.put("days", days);
             auditParams.put("deleted", deleted);
             recordAuditChange(request, AuditPolicyService.OPERATION_AUDIT_LOG_CLEANUP,
@@ -223,7 +223,7 @@ public class AuditLogController {
     /**
      * 删除指定审计日志。
      */
-    @RequestMapping(value = "/delete", method = RequestMethod.POST)
+    @PostMapping("/delete")
     public HashMap<String, Object> deleteAuditLogs(@RequestBody HashMap<String, Object> params,
                                                    HttpServletRequest request) {
         return auditResponse("删除审计日志失败", () -> {
@@ -238,7 +238,7 @@ public class AuditLogController {
             }
             Integer deleted = auditLogService.deleteAuditLogsByIds(logIds);
 
-            HashMap<String, Object> data = new HashMap<String, Object>();
+            HashMap<String, Object> data = new HashMap<>();
             data.put("deleted", deleted);
             data.put("logIds", logIds);
 
@@ -253,7 +253,7 @@ public class AuditLogController {
     /**
      * 按当前筛选条件删除审计日志。
      */
-    @RequestMapping(value = "/delete-filtered", method = RequestMethod.POST)
+    @PostMapping("/delete-filtered")
     public HashMap<String, Object> deleteFilteredAuditLogs(@RequestBody HashMap<String, Object> params,
                                                            HttpServletRequest request) {
         return auditResponse("按筛选条件删除审计日志失败", () -> {
@@ -266,7 +266,7 @@ public class AuditLogController {
             }
             int deleted = auditLogService.deleteAuditLogsByFilter(query);
 
-            HashMap<String, Object> data = new HashMap<String, Object>();
+            HashMap<String, Object> data = new HashMap<>();
             // 保留客户端字段；matched 与 deleted 均对应实际执行删除时匹配的日志。
             data.put("matched", deleted);
             data.put("deleted", deleted);
@@ -283,7 +283,7 @@ public class AuditLogController {
     /**
      * 获取所有操作类型列表
      */
-    @RequestMapping(value = "/operation-types", method = RequestMethod.GET)
+    @GetMapping("/operation-types")
     public HashMap<String, Object> getOperationTypes() {
         return auditResponse("获取操作类型列表失败",
                 () -> ApiResponse.success(auditPolicyService.getKnownOperationTypes()));
@@ -306,9 +306,9 @@ public class AuditLogController {
         });
     }
 
-    private HashMap<String, Object> auditResponse(String errorMessage, Supplier<HashMap<String, Object>> request) {
+    private static HashMap<String, Object> auditResponse(String errorMessage, Supplier<HashMap<String, Object>> action) {
         try {
-            return request.get();
+            return action.get();
         } catch (RuntimeException error) {
             throw ApiException.serverError(errorMessage, error);
         }
@@ -322,7 +322,7 @@ public class AuditLogController {
         return data;
     }
 
-    private AuditLogQuery buildQuery(Map<?, ?> params, Integer limit, Integer offset) {
+    private static AuditLogQuery buildQuery(Map<?, ?> params, Integer limit, Integer offset) {
         AuditLogQuery query = AuditLogQuery.page(limit, offset);
         query.setUserId(textParam(params, PARAM_USER_ID));
         query.setUserName(textParam(params, PARAM_USER_NAME));
@@ -339,8 +339,8 @@ public class AuditLogController {
         return query.normalized();
     }
 
-    private HashMap<String, Object> queryToMap(AuditLogQuery query) {
-        HashMap<String, Object> map = new HashMap<String, Object>();
+    private static HashMap<String, Object> queryToMap(AuditLogQuery query) {
+        HashMap<String, Object> map = new HashMap<>();
         putIfPresent(map, PARAM_USER_ID, query.getUserId());
         putIfPresent(map, PARAM_USER_NAME, query.getUserName());
         putIfPresent(map, PARAM_AGENT_ID, query.getAgentId());
@@ -356,18 +356,18 @@ public class AuditLogController {
         return map;
     }
 
-    private void putIfPresent(HashMap<String, Object> map, String key, String value) {
+    private static void putIfPresent(HashMap<String, Object> map, String key, String value) {
         if (value != null && !value.isBlank()) {
             map.put(key, value);
         }
     }
 
-    private String textParam(Map<?, ?> params, String key) {
+    private static String textParam(Map<?, ?> params, String key) {
         Object value = params != null ? params.get(key) : null;
         return value != null ? value.toString() : null;
     }
 
-    private Integer integerParam(Map<?, ?> params, String key) {
+    private static Integer integerParam(Map<?, ?> params, String key) {
         String text = textParam(params, key);
         if (text == null) {
             return null;
