@@ -105,18 +105,16 @@ public class UserService {
         return userMapper.deleteUser(accountId, checkedUser.getAccountRevision());
     }
 
-    /** Updates membership without rewriting unrelated account fields. */
+    /** 解除团队归属时不改写账号的其他字段。 */
     public void detachTeamMembers(String teamId) {
-        if (teamId == null || teamId.isBlank()) throw new IllegalArgumentException("teamId不能为空");
-        userMapper.detachTeamMembers(teamId.trim(), now());
+        String id = requireId(teamId, "teamId").trim();
+        userMapper.detachTeamMembers(id, now());
     }
 
     /** 仅在已校验凭据仍有效时更新登录统计，并返回同一写入时刻的账号快照。 */
     public User recordSuccessfulLogin(String userId, String verifiedPasswordHash) {
-        if (userId == null || userId.isBlank()) {
-            throw new IllegalArgumentException("userId不能为空");
-        }
-        return normalizeLoadedAccount(userMapper.recordSuccessfulLogin(userId.trim(), verifiedPasswordHash, now()));
+        String id = requireId(userId, "userId").trim();
+        return normalizeLoadedAccount(userMapper.recordSuccessfulLogin(id, verifiedPasswordHash, now()));
     }
 
     // ── 权限校验 ─────────────────────────────────────────────────────────────────
@@ -171,11 +169,15 @@ public class UserService {
     }
 
     private static String requireAccountId(User user) {
-        String accountId = user == null ? null : user.getUserId();
-        if (accountId == null || accountId.isBlank()) {
-            throw new IllegalArgumentException("userId不能为空");
+        // 更新和删除沿用快照中的 ID，与该快照的版本一起交给数据层校验。
+        return requireId(user == null ? null : user.getUserId(), "userId");
+    }
+
+    private static String requireId(String id, String fieldName) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException(fieldName + "不能为空");
         }
-        return accountId;
+        return id;
     }
 
     private static List<User> normalizeUserList(List<User> users) {

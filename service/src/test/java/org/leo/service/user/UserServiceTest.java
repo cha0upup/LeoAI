@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -65,6 +66,28 @@ class UserServiceTest {
     }
 
     @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = "\t\u3000 ")
+    void rejectsBlankTeamAndLoginIdsBeforeWriting(String id) {
+        assertEquals("teamId不能为空",
+                assertThrows(IllegalArgumentException.class, () -> users.detachTeamMembers(id)).getMessage());
+        assertEquals("userId不能为空",
+                assertThrows(IllegalArgumentException.class, () -> users.recordSuccessfulLogin(id, "fixture-hash")).getMessage());
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void trimsTeamAndLoginIdsWithoutChangingCase() {
+        User user = snapshot("Account-A");
+        when(mapper.recordSuccessfulLogin(eq("Account-A"), eq("fixture-hash"), anyString())).thenReturn(user);
+
+        users.detachTeamMembers(" Team-A ");
+        assertSame(user, users.recordSuccessfulLogin(" Account-A ", "fixture-hash"));
+
+        verify(mapper).detachTeamMembers(eq("Team-A"), anyString());
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void updatesTheSnapshotOnlyAfterTheMapperAcceptsTheWrite(boolean written) {
         User user = snapshot("account");
@@ -85,10 +108,10 @@ class UserServiceTest {
 
     @Test
     void deletesOnlyTheVersionInThePreviouslyReadSnapshot() {
-        when(mapper.deleteUser("account", 7)).thenReturn(true);
+        when(mapper.deleteUser(" account ", 7)).thenReturn(true);
 
-        assertTrue(users.deleteUser(snapshot("account")));
-        verify(mapper).deleteUser("account", 7);
+        assertTrue(users.deleteUser(snapshot(" account ")));
+        verify(mapper).deleteUser(" account ", 7);
     }
 
     @ParameterizedTest
