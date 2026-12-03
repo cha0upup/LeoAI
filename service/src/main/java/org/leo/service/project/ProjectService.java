@@ -35,7 +35,8 @@ public class ProjectService {
 
     private static final DateTimeFormatter DATE_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    private static final Set<String> PERMISSIONS = Set.of("private", "team", "public");
+    private static final Set<String> PERMISSIONS = Set.of(
+            AccessPolicy.PERMISSION_PRIVATE, AccessPolicy.PERMISSION_TEAM, AccessPolicy.PERMISSION_PUBLIC);
     private static final Set<String> STATUSES = Set.of(Project.STATUS_ACTIVE, Project.STATUS_ARCHIVED);
     private static final int MAX_PARENT_DEPTH = 100;
 
@@ -71,7 +72,7 @@ public class ProjectService {
 
     public boolean canView(Project project, User user) {
         return project != null && user != null
-                && ("public".equals(project.getPermission()) || canEditContent(project, user));
+                && (AccessPolicy.PERMISSION_PUBLIC.equals(project.getPermission()) || canEditContent(project, user));
     }
 
     public boolean canManage(Project project, User user) {
@@ -87,7 +88,7 @@ public class ProjectService {
     public boolean canEditContent(Project project, User user) {
         if (canManage(project, user)) return true;
         return project != null && user != null
-                && "team".equals(project.getPermission())
+                && AccessPolicy.PERMISSION_TEAM.equals(project.getPermission())
                 && user.getTeamId() != null
                 && !user.getTeamId().isBlank()
                 && user.getTeamId().equals(project.getTeamId());
@@ -148,16 +149,19 @@ public class ProjectService {
         // 编辑已共享项目时沿用原团队，不随负责人调队而扩大共享范围。
         String teamId = existing != null && AccessPolicy.PERMISSION_TEAM.equals(existing.getPermission())
                 ? trimToNull(existing.getTeamId()) : null;
-        if (teamId == null) {
-            User owner = existing == null || Objects.equals(existing.getOwnerUserId(), actor.getUserId())
-                    ? actor : users.getUserById(existing.getOwnerUserId());
-            teamId = owner == null ? null : trimToNull(owner.getTeamId());
-            if (teamId == null) throw new IllegalArgumentException("团队协作需要项目负责人先加入团队");
-        }
+        if (teamId == null) teamId = findOwnerTeamId(existing, actor);
+        if (teamId == null) throw new IllegalArgumentException("团队协作需要项目负责人先加入团队");
         if (!teams.existsTeamById(teamId)) {
             throw new IllegalArgumentException("项目所属团队不存在，请检查团队归属或调整共享范围");
         }
         return teamId;
+    }
+
+    private String findOwnerTeamId(Project existing, User actor) {
+        // 初次共享按项目负责人的团队确定，管理员代编辑时不使用管理员的团队。
+        User owner = existing == null || Objects.equals(existing.getOwnerUserId(), actor.getUserId())
+                ? actor : users.getUserById(existing.getOwnerUserId());
+        return owner == null ? null : trimToNull(owner.getTeamId());
     }
 
     public Project archive(Project project) {
@@ -313,9 +317,9 @@ public class ProjectService {
 
     private static String normalizePermission(String value, User actor) {
         String permission = trimToNull(value);
-        if (permission == null) permission = "private";
+        if (permission == null) permission = AccessPolicy.PERMISSION_PRIVATE;
         if (!PERMISSIONS.contains(permission)) throw new IllegalArgumentException("项目权限值无效");
-        if ("public".equals(permission) && !AccessPolicy.isAdmin(actor)) {
+        if (AccessPolicy.PERMISSION_PUBLIC.equals(permission) && !AccessPolicy.isAdmin(actor)) {
             throw new SecurityException("只有管理员可以设置公开项目");
         }
         return permission;

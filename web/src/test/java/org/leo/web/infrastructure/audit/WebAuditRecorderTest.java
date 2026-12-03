@@ -70,11 +70,41 @@ class WebAuditRecorderTest {
         audit.logSystemOperation(null, "TEST", "test", "/test", params, 200, "ok", null, null, "ip", false);
         ArgumentCaptor<AuditLog> captured = ArgumentCaptor.forClass(AuditLog.class);
         verify(logs, times(2)).insertAuditLog(captured.capture());
-        for (AuditLog record : captured.getAllValues()) assertNull(record.getSessionId());
+        for (AuditLog record : captured.getAllValues()) {
+            assertNull(record.getSessionId());
+            if (params == null) assertNull(record.getRequestParams());
+            if (params != null && params.isEmpty()) assertEquals("{}", record.getRequestParams());
+        }
     }
 
     private static Stream<Map<String, Object>> requestsWithoutSession() {
-        return Stream.of(null, Collections.singletonMap("sessionId", null));
+        return Stream.of(null, Map.of(), Collections.singletonMap("sessionId", null));
+    }
+
+    @Test
+    void keepsRecordingWithRedactedTextWhenJsonSerializationFails() {
+        when(policy.shouldRecord("TEST", false)).thenReturn(true);
+        audit.logSystemOperation(null, "TEST", "test", "/test",
+                Map.of("detail", new UnserializableParameter(), "token", "fixture-secret"),
+                200, "ok", null, null, "ip", false);
+
+        ArgumentCaptor<AuditLog> captured = ArgumentCaptor.forClass(AuditLog.class);
+        verify(logs).insertAuditLog(captured.capture());
+        String params = captured.getValue().getRequestParams();
+        assertTrue(params.contains("detail=plain-text"));
+        assertTrue(params.contains("token=***"));
+        assertFalse(params.contains("fixture-secret"));
+    }
+
+    public static final class UnserializableParameter {
+        public String getValue() {
+            throw new IllegalStateException("fixture serialization failed");
+        }
+
+        @Override
+        public String toString() {
+            return "plain-text";
+        }
     }
 
 }

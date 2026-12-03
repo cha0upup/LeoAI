@@ -410,6 +410,31 @@ class AiModelConfigurationIntegrationTest {
     }
 
     @Test
+    void manualCapabilityUpdateKeepsThePathIdentityAndAnOmittedRemark() {
+        var draft = new AiModelCapability();
+        draft.setModelName("fixture-capability");
+        draft.setContextWindowTokens(8192);
+        draft.setMaxOutputTokens(2048);
+        draft.setRemark(" 保存说明 ");
+        configs.createCapability(draft);
+
+        var patch = new AiModelCapability();
+        patch.setModelName("different-name");
+        patch.setContextWindowTokens(16384);
+        patch.setMaxOutputTokens(0);
+        patch.setSupportsStreaming(0);
+        var updated = configs.updateCapability(" FIXTURE-CAPABILITY ", patch);
+
+        assertEquals("fixture-capability", updated.getModelName());
+        assertEquals("保存说明", updated.getRemark());
+        var stored = configs.capabilitiesForModel(null, "fixture-capability");
+        assertEquals(16384, stored.contextWindowTokens());
+        assertEquals(0, stored.maxOutputTokens());
+        assertFalse(stored.supportsStreaming());
+        assertFalse(configs.capabilitiesForModel(null, "different-name").recognized());
+    }
+
+    @Test
     void probesAreLocalToConnectionAndPreserveUnmeasuredBaselineFlags() {
         AiModelCapability baseline = new AiModelCapability();
         baseline.setModelName("test-model");

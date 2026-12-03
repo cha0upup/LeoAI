@@ -13,14 +13,13 @@ public class SystemConfigService {
     }
 
     public String getString(String key, String defaultValue) {
-        if (key == null || key.isBlank()) {
-            return defaultValue;
-        }
-        String value = systemConfigMapper.findValueByKey(key.trim());
-        return value == null || value.isBlank() ? defaultValue : value.trim();
+        String normalizedKey = trimToNull(key);
+        if (normalizedKey == null) return defaultValue;
+        String value = trimToNull(systemConfigMapper.findValueByKey(normalizedKey));
+        return value == null ? defaultValue : value;
     }
 
-    /** Reads a bounded integer, preserving the default if configuration cannot be read or parsed. */
+    /** 读取整数配置并限制取值范围；读取或解析失败时沿用默认值。 */
     public int getInt(String key, int defaultValue, int min, int max) {
         if (min > max || defaultValue < min || defaultValue > max) {
             throw new IllegalArgumentException("默认值必须在配置范围内");
@@ -36,17 +35,19 @@ public class SystemConfigService {
     }
 
     public void setString(String key, String value, String description) {
-        if (key == null || key.isBlank()) {
+        String normalizedKey = trimToNull(key);
+        if (normalizedKey == null) {
             throw new IllegalArgumentException("配置键不能为空");
         }
-        int written = systemConfigMapper.upsert(
-                key.trim(),
-                value == null ? "" : value.trim(),
-                "string",
-                description
-        );
+        // null 值仍以空字符串存储，读取时使用调用方指定的默认值。
+        String storedValue = value == null ? "" : value.trim();
+        int written = systemConfigMapper.upsert(normalizedKey, storedValue, "string", description);
         if (written != 1) {
             throw new IllegalStateException("配置写入失败");
         }
+    }
+
+    private static String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }

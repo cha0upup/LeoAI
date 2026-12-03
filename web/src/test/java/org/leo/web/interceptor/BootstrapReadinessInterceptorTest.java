@@ -36,7 +36,8 @@ class BootstrapReadinessInterceptorTest {
         when(availability.getReadinessState()).thenReturn(ReadinessState.ACCEPTING_TRAFFIC);
         mvc.perform(post("/platform/setup").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", "no-store"));
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().doesNotExist("Retry-After"));
         verify(initialization).initializeAdmin("chosen-fixture-password", "chosen-fixture-password");
         clearInvocations(initialization);
         when(availability.getReadinessState()).thenReturn(ReadinessState.REFUSING_TRAFFIC);

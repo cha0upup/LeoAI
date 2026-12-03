@@ -230,8 +230,7 @@ public class AiModelConfigService {
 
     @Transactional
     public AiProvider createProvider(AiProvider provider) {
-        validateProvider(provider, true);
-        normalizeProvider(provider, null);
+        normalizeNewProvider(provider);
         String now = nowSqlite();
         provider.setCreateTime(now);
         provider.setUpdateTime(now);
@@ -270,9 +269,9 @@ public class AiModelConfigService {
     public AiProvider updateProvider(Integer id, AiProvider patch) {
         AiProvider existing = findProviderById(id);
         if (existing == null) return null;
-        validateProvider(patch, false);
-        normalizeProvider(patch, existing);
-        if (Integer.valueOf(1).equals(existing.getEnabled())) {
+        applyProviderPatch(existing, patch);
+        boolean enabled = flag(existing.getEnabled());
+        if (enabled) {
             for (AiModelConfig stored : mapper.listSettingsByProviderId(id)) {
                 AiModelConfig model = copyModel(stored);
                 applyProviderConnection(model, existing);
@@ -281,7 +280,7 @@ public class AiModelConfigService {
         }
         existing.setUpdateTime(nowSqlite());
         withEncryptedProviderSecrets(existing, () -> providerMapper.update(existing));
-        if (!Integer.valueOf(1).equals(existing.getEnabled())) {
+        if (!enabled) {
             mapper.disableByProviderId(existing.getId(), nowSqlite());
         }
         notifyModelRefresh();
@@ -313,8 +312,7 @@ public class AiModelConfigService {
 
     @Transactional
     public AiModelCapability createCapability(AiModelCapability row) {
-        validateCapability(row);
-        normalizeCapability(row);
+        applyManualCapability(row, row);
         String now = nowSqlite();
         row.setCreateTime(now);
         row.setUpdateTime(now);
@@ -330,21 +328,7 @@ public class AiModelConfigService {
         String normalizedName = normalizeCapabilityKey(modelName);
         AiModelCapability existing = capabilityMapper.findByModelName(normalizedName);
         if (existing == null) return null;
-        if (patch == null) {
-            throw new IllegalArgumentException("模型能力配置不能为空");
-        }
-        existing.setContextWindowTokens(patch.getContextWindowTokens());
-        existing.setMaxOutputTokens(patch.getMaxOutputTokens());
-        existing.setSupportsTextGeneration(patch.getSupportsTextGeneration());
-        existing.setSupportsReasoning(patch.getSupportsReasoning());
-        existing.setSupportsStreaming(patch.getSupportsStreaming());
-        existing.setSupportsFunctionCalling(patch.getSupportsFunctionCalling());
-        existing.setSupportsStructuredOutput(patch.getSupportsStructuredOutput());
-        existing.setSupportsWebSearch(patch.getSupportsWebSearch());
-        existing.setSupportsParallelToolCalls(patch.getSupportsParallelToolCalls());
-        if (patch.getRemark() != null) existing.setRemark(patch.getRemark());
-        validateCapability(existing);
-        normalizeCapability(existing);
+        applyManualCapability(existing, patch);
         existing.setUpdateTime(nowSqlite());
         capabilityMapper.update(existing);
         notifyModelRefresh();
@@ -733,42 +717,44 @@ public class AiModelConfigService {
         }
     }
 
-    private void validateProvider(AiProvider row, boolean creating) {
-        if (row == null) throw new IllegalArgumentException("供应商不能为空");
-        if (creating && isBlank(row.getName())) throw new IllegalArgumentException("供应商名称不能为空");
-        if (creating && isBlank(row.getApiKey())) throw new IllegalArgumentException("apiKey 不能为空");
-        if (creating && isBlank(row.getBaseUrl())) throw new IllegalArgumentException("baseUrl 不能为空");
+    private static void normalizeNewProvider(AiProvider provider) {
+        if (provider == null) throw new IllegalArgumentException("供应商不能为空");
+        if (isBlank(provider.getName())) throw new IllegalArgumentException("供应商名称不能为空");
+        if (isBlank(provider.getApiKey())) throw new IllegalArgumentException("apiKey 不能为空");
+        if (isBlank(provider.getBaseUrl())) throw new IllegalArgumentException("baseUrl 不能为空");
+        provider.setName(provider.getName().trim());
+        provider.setProviderKey(isBlank(provider.getProviderKey()) ? "custom" : provider.getProviderKey().trim());
+        provider.setBaseUrl(provider.getBaseUrl().trim());
+        provider.setHeadersJson(blankToNull(provider.getHeadersJson()));
+        provider.setEnabled(provider.getEnabled() == null || flag(provider.getEnabled()) ? 1 : 0);
+        normalizeProviderConnection(provider);
     }
 
-    private void normalizeProvider(AiProvider patch, AiProvider existing) {
-        AiProvider target = existing != null ? existing : patch;
-        if (existing != null) {
-            if (!isBlank(patch.getName())) target.setName(patch.getName().trim());
-            if (!isBlank(patch.getProviderKey())) target.setProviderKey(patch.getProviderKey().trim());
-            if (patch.getApiKey() != null && !patch.getApiKey().isEmpty()) target.setApiKey(patch.getApiKey());
-            if (!isBlank(patch.getBaseUrl())) target.setBaseUrl(patch.getBaseUrl().trim());
-            if (!isBlank(patch.getProtocol())) target.setProtocol(patch.getProtocol().trim());
-            if (!isBlank(patch.getCompletionsPath())) target.setCompletionsPath(patch.getCompletionsPath().trim());
-            if (patch.getHeadersJson() != null) target.setHeadersJson(blankToNull(patch.getHeadersJson()));
-            if (patch.getEnabled() != null) target.setEnabled(Integer.valueOf(1).equals(patch.getEnabled()) ? 1 : 0);
-            if (patch.getRemark() != null) target.setRemark(patch.getRemark());
-        } else {
-            target.setName(target.getName().trim());
-            target.setProviderKey(isBlank(target.getProviderKey()) ? "custom" : target.getProviderKey().trim());
-            target.setBaseUrl(target.getBaseUrl().trim());
-            target.setHeadersJson(blankToNull(target.getHeadersJson()));
-            target.setEnabled(target.getEnabled() == null || Integer.valueOf(1).equals(target.getEnabled()) ? 1 : 0);
-        }
-        target.setProtocol(DynamicModelProvider.normalizeProtocol(target.getProtocol()));
-        target.setCompletionsPath(isBlank(target.getCompletionsPath())
-                ? DynamicModelProvider.defaultPathForProtocol(target.getProtocol())
-                : target.getCompletionsPath().trim());
+    private static void applyProviderPatch(AiProvider provider, AiProvider patch) {
+        if (patch == null) throw new IllegalArgumentException("供应商不能为空");
+        if (!isBlank(patch.getName())) provider.setName(patch.getName().trim());
+        if (!isBlank(patch.getProviderKey())) provider.setProviderKey(patch.getProviderKey().trim());
+        if (patch.getApiKey() != null && !patch.getApiKey().isEmpty()) provider.setApiKey(patch.getApiKey());
+        if (!isBlank(patch.getBaseUrl())) provider.setBaseUrl(patch.getBaseUrl().trim());
+        if (!isBlank(patch.getProtocol())) provider.setProtocol(patch.getProtocol().trim());
+        if (!isBlank(patch.getCompletionsPath())) provider.setCompletionsPath(patch.getCompletionsPath().trim());
+        if (patch.getHeadersJson() != null) provider.setHeadersJson(blankToNull(patch.getHeadersJson()));
+        if (patch.getEnabled() != null) provider.setEnabled(flag(patch.getEnabled()) ? 1 : 0);
+        if (patch.getRemark() != null) provider.setRemark(patch.getRemark());
+        normalizeProviderConnection(provider);
+    }
+
+    private static void normalizeProviderConnection(AiProvider provider) {
+        provider.setProtocol(DynamicModelProvider.normalizeProtocol(provider.getProtocol()));
+        provider.setCompletionsPath(isBlank(provider.getCompletionsPath())
+                ? DynamicModelProvider.defaultPathForProtocol(provider.getProtocol())
+                : provider.getCompletionsPath().trim());
         AiModelConfig endpoint = new AiModelConfig();
-        endpoint.setBaseUrl(target.getBaseUrl());
-        endpoint.setProtocol(target.getProtocol());
-        endpoint.setCompletionsPath(target.getCompletionsPath());
+        endpoint.setBaseUrl(provider.getBaseUrl());
+        endpoint.setProtocol(provider.getProtocol());
+        endpoint.setCompletionsPath(provider.getCompletionsPath());
         ModelEndpoint.apiRoot(endpoint);
-        ModelEndpoint.headers(target.getHeadersJson());
+        ModelEndpoint.headers(provider.getHeadersJson());
     }
 
     private static String normalizeReasoningEffort(String value) {
@@ -776,28 +762,33 @@ public class AiModelConfigService {
         return effort == null ? "auto" : effort;
     }
 
-    private static void validateCapability(AiModelCapability row) {
-        if (row == null) throw new IllegalArgumentException("模型能力配置不能为空");
-        if (isBlank(row.getModelName())) throw new IllegalArgumentException("modelName 不能为空");
-        if (row.getContextWindowTokens() == null || row.getContextWindowTokens() <= 0) {
+    private static void applyManualCapability(AiModelCapability target, AiModelCapability input) {
+        if (input == null) throw new IllegalArgumentException("模型能力配置不能为空");
+        // 编辑以已加载记录的模型 ID 为准，不使用请求体中的 ID 更名。
+        String modelName = target.getModelName();
+        if (isBlank(modelName)) throw new IllegalArgumentException("modelName 不能为空");
+        Integer contextWindow = input.getContextWindowTokens();
+        if (contextWindow == null || contextWindow <= 0) {
             throw new IllegalArgumentException("contextWindowTokens 必须大于 0");
         }
-        if (row.getMaxOutputTokens() == null || row.getMaxOutputTokens() < 0) {
+        Integer maxOutput = input.getMaxOutputTokens();
+        if (maxOutput == null || maxOutput < 0) {
             throw new IllegalArgumentException("maxOutputTokens 不能小于 0");
         }
-    }
 
-    private static void normalizeCapability(AiModelCapability row) {
-        row.setModelName(normalizeCapabilityKey(row.getModelName()));
-        row.setSource("manual");
-        row.setSupportsTextGeneration(normalizeFlag(row.getSupportsTextGeneration(), 1));
-        row.setSupportsReasoning(normalizeFlag(row.getSupportsReasoning(), 0));
-        row.setSupportsStreaming(normalizeFlag(row.getSupportsStreaming(), 1));
-        row.setSupportsFunctionCalling(normalizeFlag(row.getSupportsFunctionCalling(), 0));
-        row.setSupportsStructuredOutput(normalizeFlag(row.getSupportsStructuredOutput(), 0));
-        row.setSupportsWebSearch(normalizeFlag(row.getSupportsWebSearch(), 0));
-        row.setSupportsParallelToolCalls(normalizeFlag(row.getSupportsParallelToolCalls(), 1));
-        row.setRemark(blankToNull(row.getRemark()));
+        target.setModelName(normalizeCapabilityKey(modelName));
+        target.setSource("manual");
+        target.setContextWindowTokens(contextWindow);
+        target.setMaxOutputTokens(maxOutput);
+        target.setSupportsTextGeneration(normalizeFlag(input.getSupportsTextGeneration(), 1));
+        target.setSupportsReasoning(normalizeFlag(input.getSupportsReasoning(), 0));
+        target.setSupportsStreaming(normalizeFlag(input.getSupportsStreaming(), 1));
+        target.setSupportsFunctionCalling(normalizeFlag(input.getSupportsFunctionCalling(), 0));
+        target.setSupportsStructuredOutput(normalizeFlag(input.getSupportsStructuredOutput(), 0));
+        target.setSupportsWebSearch(normalizeFlag(input.getSupportsWebSearch(), 0));
+        target.setSupportsParallelToolCalls(normalizeFlag(input.getSupportsParallelToolCalls(), 1));
+        String remark = input.getRemark();
+        target.setRemark(blankToNull(remark != null ? remark : target.getRemark()));
     }
 
     private static int normalizeFlag(Integer value, int fallback) {

@@ -6,11 +6,9 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,6 +27,9 @@ public class AuditPolicyService {
 
     private static final String MODE_DESCRIPTION =
             "审计日志模式：on=开启，write=关闭低风险读操作，off=完全关闭";
+    private static final ModeOption DEFAULT_MODE = new ModeOption(MODE_ON, "开启");
+    private static final List<ModeOption> MODE_OPTIONS = List.of(DEFAULT_MODE,
+            new ModeOption(MODE_WRITE, "关闭低风险读操作"), new ModeOption(MODE_OFF, "完全关闭"));
     private static final long MODE_CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(3);
 
     private static final Set<String> LOW_RISK_READ_TYPES = new LinkedHashSet<>(Arrays.asList(
@@ -306,7 +307,7 @@ public class AuditPolicyService {
             previous = cachedMode.get();
             if (previous != null && previous.isFresh(nanoTime.getAsLong())) return previous.mode();
 
-            String loadedMode = normalizeMode(systemConfigService.getString(CONFIG_KEY_AUDIT_MODE, MODE_ON));
+            String loadedMode = modeOrDefault(systemConfigService.getString(CONFIG_KEY_AUDIT_MODE, MODE_ON)).value();
             // Publishing a saved mode uses a separate lock, so a refresh must not replace it.
             ModeSnapshot observed = cachedMode.compareAndExchange(previous,
                     new ModeSnapshot(loadedMode, nanoTime.getAsLong()));
@@ -354,23 +355,15 @@ public class AuditPolicyService {
         return false;
     }
 
-    public List<Map<String, Object>> getModeOptions() {
-        List<Map<String, Object>> options = new ArrayList<>();
-        options.add(modeOption(MODE_ON, "开启"));
-        options.add(modeOption(MODE_WRITE, "关闭低风险读操作"));
-        options.add(modeOption(MODE_OFF, "完全关闭"));
-        return options;
+    public record ModeOption(String value, String label) {
+    }
+
+    public List<ModeOption> getModeOptions() {
+        return MODE_OPTIONS;
     }
 
     public String getModeLabel(String mode) {
-        String normalizedMode = normalizeMode(mode);
-        if (MODE_WRITE.equals(normalizedMode)) {
-            return "关闭低风险读操作";
-        }
-        if (MODE_OFF.equals(normalizedMode)) {
-            return "完全关闭";
-        }
-        return "开启";
+        return modeOrDefault(mode).label();
     }
 
     public List<String> getKnownOperationTypes() {
@@ -378,27 +371,25 @@ public class AuditPolicyService {
     }
 
     public String requireValidMode(String mode) {
-        String normalizedMode = parseMode(mode);
-        if (normalizedMode == null) {
+        ModeOption option = findModeOption(mode);
+        if (option == null) {
             throw new IllegalArgumentException("不支持的审计模式: " + mode);
         }
-        return normalizedMode;
+        return option.value();
     }
 
-    private String normalizeMode(String mode) {
-        String normalizedMode = parseMode(mode);
-        return normalizedMode != null ? normalizedMode : MODE_ON;
+    private static ModeOption modeOrDefault(String mode) {
+        ModeOption option = findModeOption(mode);
+        return option != null ? option : DEFAULT_MODE;
     }
 
-    private String parseMode(String mode) {
+    private static ModeOption findModeOption(String mode) {
         if (mode == null || mode.isBlank()) {
             return null;
         }
         String normalizedMode = mode.trim().toLowerCase(Locale.ROOT);
-        if (MODE_ON.equals(normalizedMode)
-                || MODE_WRITE.equals(normalizedMode)
-                || MODE_OFF.equals(normalizedMode)) {
-            return normalizedMode;
+        for (ModeOption option : MODE_OPTIONS) {
+            if (option.value().equals(normalizedMode)) return option;
         }
         return null;
     }
@@ -426,12 +417,5 @@ public class AuditPolicyService {
             }
         }
         return false;
-    }
-
-    private Map<String, Object> modeOption(String value, String label) {
-        Map<String, Object> option = new HashMap<>();
-        option.put("value", value);
-        option.put("label", label);
-        return option;
     }
 }

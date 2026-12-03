@@ -2,6 +2,7 @@ package org.leo.web.controller.platform.admin;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -66,7 +67,7 @@ class UserControllerTest {
                                 {
                                   "userName":" Alice ", "password":" fixture-password ",
                                   "privilege":"normal", "teamId":" team-1 ", "status":0,
-                                  "email":"alice@example.test", "phone":"12345", "remark":"fixture note",
+                                  "email":" alice@example.test ", "phone":" 12345 ", "remark":"fixture note",
                                   "userId":"client-id", "lastLoginTime":"2026-01-01 00:00:00",
                                   "loginCount":99, "passwordChangeRequired":0
                                 }
@@ -81,14 +82,39 @@ class UserControllerTest {
         assertEquals("normal", user.getPrivilege());
         assertEquals("team-1", user.getTeamId());
         assertEquals(0, user.getStatus());
-        assertEquals("alice@example.test", user.getEmail());
-        assertEquals("12345", user.getPhone());
+        assertEquals(" alice@example.test ", user.getEmail());
+        assertEquals(" 12345 ", user.getPhone());
         assertEquals("fixture note", user.getRemark());
         assertTrue(PasswordUtil.verify(" fixture-password ", user.getPassword()));
         assertNotEquals("client-id", user.getUserId());
         assertNull(user.getLastLoginTime());
         assertEquals(0, user.getLoginCount());
         assertEquals(1, user.getPasswordChangeRequired());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "userName, 用户名不能超过 100 个字符",
+            "email, 邮箱不能超过 100 个字符",
+            "phone, 手机号不能超过 20 个字符"
+    })
+    void rejectsOverlongAccountFieldsBeforeCreatingAnAccount(String field, String message) {
+        request.getSession().setAttribute("user", account("manager", "admin", null));
+        var input = new UserController.CreateUserRequest();
+        input.userName = "Alice";
+        input.password = "fixture-password";
+        switch (field) {
+            case "userName" -> input.userName = " " + "x".repeat(101);
+            case "email" -> input.email = " " + "x".repeat(100);
+            case "phone" -> input.phone = " " + "1".repeat(20);
+            default -> throw new AssertionError(field);
+        }
+
+        var result = controller.addUser(request, input);
+
+        assertEquals(400, result.get("code"));
+        assertEquals(message, result.get("msg"));
+        verifyNoInteractions(service);
     }
 
     @ParameterizedTest
@@ -278,13 +304,14 @@ class UserControllerTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void userListDoesNotMutateOrExposePasswordHash() {
+    void userListReturnsEditRevisionWithoutMutatingOrExposingPasswordHash() {
         User stored = new User();
         stored.setUserId("user-1");
         stored.setUserName("alice");
         stored.setPassword("pbkdf2-secret-hash");
         stored.setPrivilege(UserService.PRIVILEGE_NORMAL);
         stored.setStatus(1);
+        stored.setAccountRevision(5L);
         when(service.getAllUsers()).thenReturn(List.of(stored));
         request.getSession(true).setAttribute("user", account("manager", "admin", null));
 
@@ -293,6 +320,7 @@ class UserControllerTest {
 
         assertEquals("pbkdf2-secret-hash", stored.getPassword());
         assertEquals("alice", users.get(0).get("userName"));
+        assertEquals(5L, users.get(0).get("accountRevision"));
         assertFalse(users.get(0).containsKey("password"));
     }
 

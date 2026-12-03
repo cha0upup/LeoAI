@@ -89,8 +89,7 @@ public class AuditLogController {
     public HashMap<String, Object> getAuditMode() {
         return auditResponse("获取审计模式失败", () -> {
             String mode = auditPolicyService.getMode();
-            HashMap<String, Object> data = buildAuditModeView(mode);
-            return ApiResponse.success(data);
+            return ApiResponse.success(buildAuditModeView(mode, auditPolicyService.getModeLabel(mode)));
         });
     }
 
@@ -114,19 +113,20 @@ public class AuditLogController {
         return auditResponse("更新审计模式失败", () -> {
             String oldMode = auditPolicyService.getMode();
             String newMode = auditPolicyService.updateMode(validMode);
+            String label = auditPolicyService.getModeLabel(newMode);
 
             HashMap<String, Object> auditParams = new HashMap<String, Object>();
             auditParams.put("oldMode", oldMode);
             auditParams.put("newMode", newMode);
-            auditParams.put("newModeLabel", auditPolicyService.getModeLabel(newMode));
+            auditParams.put("newModeLabel", label);
 
             recordAuditChange(request, AuditPolicyService.OPERATION_AUDIT_MODE_CHANGE,
                     "变更审计模式",
                     request != null ? request.getRequestURI() : "/platform/admin/audit-logs/mode",
                     auditParams,
-                    "审计模式已更新为" + auditPolicyService.getModeLabel(newMode));
+                    "审计模式已更新为" + label);
 
-            return ApiResponse.success("审计模式已更新", buildAuditModeView(newMode));
+            return ApiResponse.success("审计模式已更新", buildAuditModeView(newMode, label));
         });
     }
     
@@ -314,10 +314,10 @@ public class AuditLogController {
         }
     }
 
-    private HashMap<String, Object> buildAuditModeView(String mode) {
-        HashMap<String, Object> data = new HashMap<String, Object>();
+    private HashMap<String, Object> buildAuditModeView(String mode, String label) {
+        HashMap<String, Object> data = new HashMap<>();
         data.put("mode", mode);
-        data.put("label", auditPolicyService.getModeLabel(mode));
+        data.put("label", label);
         data.put("options", auditPolicyService.getModeOptions());
         return data;
     }

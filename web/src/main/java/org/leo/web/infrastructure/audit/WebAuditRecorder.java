@@ -4,7 +4,6 @@ import org.leo.core.agent.AbstractAgentNode;
 import org.leo.core.entity.Agent;
 import org.leo.core.entity.AuditLog;
 import org.leo.core.entity.User;
-import org.leo.core.util.json.JsonUtil;
 import org.leo.service.audit.AuditLogService;
 import org.leo.service.audit.AuditParameterSanitizer;
 import org.leo.service.audit.AuditPolicyService;
@@ -107,19 +106,11 @@ public class WebAuditRecorder {
         auditLog.setOperationName(operationName);
         auditLog.setOperationPath(operationPath);
 
-        if (requestParams != null) {
-            Object sessionId = requestParams.get("sessionId");
-            if (sessionId != null) {
-                auditLog.setSessionId(sessionId.toString());
-            }
-            Map<String, Object> sanitizedParams = AuditParameterSanitizer.sanitize(requestParams);
-            try {
-                auditLog.setRequestParams(JsonUtil.toJsonString(sanitizedParams));
-            } catch (Exception e) {
-                logger.warn("序列化请求参数失败: {}", e.getMessage());
-                auditLog.setRequestParams(sanitizedParams.toString());
-            }
+        Object sessionId = requestParams == null ? null : requestParams.get("sessionId");
+        if (sessionId != null) {
+            auditLog.setSessionId(sessionId.toString());
         }
+        auditLog.setRequestParams(AuditParameterSanitizer.serializeForAudit(requestParams));
 
         auditLog.setResponseCode(responseCode);
         auditLog.setResponseMessage(responseMessage);

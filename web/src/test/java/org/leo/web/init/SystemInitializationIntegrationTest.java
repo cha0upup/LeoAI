@@ -222,6 +222,19 @@ class SystemInitializationIntegrationTest {
     }
 
     @Test
+    void anExistingCompletionMarkerPreventsSetupWithoutChangingTheDatabase() {
+        var configs = context.getBean(SystemConfigMapper.class);
+        configs.upsert("system.initialization.completed", "false", "boolean", "fixture");
+
+        assertFalse(setup.isInitializationRequired());
+        assertThrows(SystemInitializationService.AlreadyInitializedException.class,
+                () -> setup.initializeAdmin("chosen-fixture-password", "chosen-fixture-password"));
+        assertEquals(0, count("users"));
+        assertEquals(0, count("teams"));
+        assertEquals("false", configs.findValueByKey("system.initialization.completed"));
+    }
+
+    @Test
     void competingInstancesCreateExactlyOneAdminAndNeverOverwriteItsPassword() throws Exception {
         try (var other = application()) {
             var second = other.getBean(SystemInitializationService.class);

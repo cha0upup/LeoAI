@@ -215,6 +215,24 @@ class ProjectListIntegrationTest {
     }
 
     @Test
+    void editingAfterOwnerTransferKeepsTheExistingSharingScope() {
+        project("owned", "user-1", "team", "archived", "Original");
+        var admin = requestAs("admin", "manager", "team-2");
+        controller.transferProject(admin, new ProjectOwnerTransferRequest("owned", "user-2"));
+
+        Project details = new Project();
+        details.setProjectId("owned");
+        details.setProjectName("Edited");
+        details.setPermission("team");
+        var newOwner = requestAs("normal", "user-2", "team-2");
+        var response = controller.updateProject(newOwner, details, editableRevision("owned"));
+
+        assertEquals(200, response.get("code"));
+        assertEquals(Map.of("project_name", "Edited", "owner_user_id", "user-2", "team_id", "team-1", "status", "archived"),
+                jdbc.queryForMap("SELECT project_name, owner_user_id, team_id, status FROM projects WHERE project_id='owned'"));
+    }
+
+    @Test
     void rejectsTeamSharingWhenTheOwnersTeamDoesNotExist() {
         Project input = new Project();
         input.setProjectName("Shared");

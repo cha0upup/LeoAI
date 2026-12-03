@@ -18,7 +18,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Small shared store for atomic UTF-8 text and JSON replacement writes. */
+/** 以原子替换方式保存 UTF-8 文本和 JSON，避免读到部分写入。 */
 @Component
 public class AtomicFileStore {
 
@@ -35,11 +35,8 @@ public class AtomicFileStore {
         if (parent != null) Files.createDirectories(parent);
         Path temp = Files.createTempFile(parent, "." + target.getName() + ".", ".tmp");
         try {
-            try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
-                while (bytes.hasRemaining()) channel.write(bytes);
-                channel.force(true);
-            }
-            // A provider without atomic replacement fails without touching the previous target.
+            writeAndSync(temp, bytes);
+            // 不支持原子替换时直接失败，避免以非原子写入覆盖旧文件。
             Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             return path.toFile();
         } catch (Exception | Error error) {
@@ -49,6 +46,14 @@ public class AtomicFileStore {
                 error.addSuppressed(cleanupError);
             }
             throw error;
+        }
+    }
+
+    private static void writeAndSync(Path temp, ByteBuffer bytes) throws IOException {
+        try (FileChannel channel = FileChannel.open(temp,
+                StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            while (bytes.hasRemaining()) channel.write(bytes);
+            channel.force(true);
         }
     }
 

@@ -33,6 +33,22 @@ class StaticResourceCacheFilterTest {
         assertNull(filter("/main/team.v2/settings.json").getHeader(HttpHeaders.CACHE_CONTROL));
     }
 
+    @Test
+    void resolvesAssetsRelativeToTheContextPathForHeadRequests() throws Exception {
+        MockHttpServletResponse response = filter("HEAD", "/leo", "/assets/main-Example01.js");
+
+        assertEquals("public, max-age=31536000, immutable", response.getHeader(HttpHeaders.CACHE_CONTROL));
+    }
+
+    @Test
+    void leavesNonReadRequestsUnchanged() throws Exception {
+        MockHttpServletResponse response = filter("POST", "", "/index.html");
+
+        assertNull(response.getHeader(HttpHeaders.CACHE_CONTROL));
+        assertNull(response.getHeader(HttpHeaders.PRAGMA));
+        assertNull(response.getHeader(HttpHeaders.EXPIRES));
+    }
+
     private void assertHtmlIsNotCached(String path) throws Exception {
         MockHttpServletResponse response = filter(path);
         assertEquals("no-cache, no-store, must-revalidate", response.getHeader(HttpHeaders.CACHE_CONTROL), path);
@@ -41,7 +57,12 @@ class StaticResourceCacheFilterTest {
     }
 
     private MockHttpServletResponse filter(String path) throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
+        return filter("GET", "", path);
+    }
+
+    private MockHttpServletResponse filter(String method, String contextPath, String path) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest(method, contextPath + path);
+        request.setContextPath(contextPath);
         MockHttpServletResponse response = new MockHttpServletResponse();
         filter.doFilter(request, response, new MockFilterChain());
         return response;

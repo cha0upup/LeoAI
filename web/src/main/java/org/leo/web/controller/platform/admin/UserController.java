@@ -23,6 +23,9 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import static org.leo.service.user.UserAccountPolicy.MAX_EMAIL_LENGTH;
+import static org.leo.service.user.UserAccountPolicy.MAX_PHONE_LENGTH;
+import static org.leo.service.user.UserAccountPolicy.MAX_USERNAME_LENGTH;
 import static org.leo.service.user.UserAccountPolicy.isBuiltInAdmin;
 import static org.leo.service.user.UserAccountPolicy.isValidStatus;
 import static org.leo.service.user.UserAccountPolicy.normalizePrivilege;
@@ -43,9 +46,6 @@ import static org.leo.service.user.UserAccountPolicy.normalizeStatus;
 @RoleAwareAdminEndpoint
 public class UserController {
 
-    private static final int MAX_USERNAME_LENGTH = 100;
-    private static final int MAX_EMAIL_LENGTH = 100;
-    private static final int MAX_PHONE_LENGTH = 20;
     private static final String INVALID_STATUS_MESSAGE = "status 仅接受整数 0 或 1";
 
     private final UserService userService;
@@ -363,11 +363,7 @@ public class UserController {
 
     private List<Map<String, Object>> directoryEntries(List<User> users) {
         if (users == null) return List.of();
-        return users.stream().filter(Objects::nonNull).map(user -> {
-            var row = UserViews.profile(user);
-            row.put("accountRevision", user.getAccountRevision());
-            return row;
-        }).toList();
+        return users.stream().filter(Objects::nonNull).map(UserViews::profile).toList();
     }
 
     private String getString(HashMap<String, Object> params, String key) {

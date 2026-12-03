@@ -7,11 +7,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.leo.core.entity.AuditLogQuery;
 import org.leo.dao.mapper.AuditLogMapper;
 import org.leo.dao.mapper.AuditLogMapper.DailyCount;
+import org.leo.service.audit.AuditLogService.AuditTrendDay;
 import org.mockito.ArgumentCaptor;
 
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -50,7 +50,7 @@ class AuditLogServiceTest {
         });
 
         var today = LocalDate.of(2026, 1, 2);
-        List<Map<String, Object>> trend;
+        List<AuditTrendDay> trend;
         try (var clock = mockStatic(LocalDate.class, CALLS_REAL_METHODS)) {
             clock.when(LocalDate::now).thenReturn(today);
             trend = logs.getTrendStatistics(days);
@@ -64,8 +64,8 @@ class AuditLogServiceTest {
         verify(mapper).countAuditLogsByDay(startTime, endTime);
         verify(mapper).countAuditLogsByOperationType(startTime, endTime);
         for (int i = 0; i < expectedDays; i++) {
-            assertEquals(start.plusDays(i).toString(), trend.get(i).get("day"));
-            assertEquals(i == 0 ? 2 : 0, trend.get(i).get("count"));
+            assertEquals(start.plusDays(i).toString(), trend.get(i).day());
+            assertEquals(i == 0 ? 2 : 0, trend.get(i).count());
         }
     }
 

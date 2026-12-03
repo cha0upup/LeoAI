@@ -15,7 +15,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -144,7 +143,7 @@ public class AuditLogService {
         return rows != null ? rows : List.of();
     }
 
-    public List<Map<String, Object>> getTrendStatistics(Integer days) {
+    public List<AuditTrendDay> getTrendStatistics(Integer days) {
         StatisticsWindow window = statisticsWindow(days);
         List<DailyCount> rows = auditLogMapper.countAuditLogsByDay(window.startTime(), window.endExclusiveTime());
         Map<String, Integer> countsByDay = new HashMap<>();
@@ -156,17 +155,17 @@ public class AuditLogService {
             }
         }
 
-        List<Map<String, Object>> trend = new ArrayList<>(window.days());
+        List<AuditTrendDay> trend = new ArrayList<>(window.days());
         for (int i = 0; i < window.days(); i++) {
             LocalDate day = window.start().plusDays(i);
             String dayKey = DAY_KEY_FORMAT.format(day);
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("date", DAY_LABEL_FORMAT.format(day));
-            item.put("day", dayKey);
-            item.put("count", countsByDay.getOrDefault(dayKey, 0));
-            trend.add(item);
+            trend.add(new AuditTrendDay(DAY_LABEL_FORMAT.format(day), dayKey, countsByDay.getOrDefault(dayKey, 0)));
         }
         return trend;
+    }
+
+    /** 短日期用于展示，完整日期用于跨年时区分数据点。 */
+    public record AuditTrendDay(String date, String day, int count) {
     }
 
     /**

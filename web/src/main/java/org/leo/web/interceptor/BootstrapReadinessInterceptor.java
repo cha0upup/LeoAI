@@ -9,9 +9,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
-/** Static pages can load during startup; APIs wait until every runner and ready listener succeeds. */
+/** 启动期间允许加载静态页面，API 要等应用就绪后才处理。 */
 @Component
 public class BootstrapReadinessInterceptor implements HandlerInterceptor {
+    private static final int RETRY_AFTER_SECONDS = 2;
     private final ApplicationAvailability availability;
 
     public BootstrapReadinessInterceptor(ApplicationAvailability availability) {
@@ -22,10 +23,9 @@ public class BootstrapReadinessInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) return true;
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        if (availability.getReadinessState() != ReadinessState.ACCEPTING_TRAFFIC) {
-            response.setHeader(HttpHeaders.RETRY_AFTER, "2");
-            throw ApiException.serviceUnavailable("系统正在准备或停止服务，请稍后重试");
-        }
-        return true;
+        if (availability.getReadinessState() == ReadinessState.ACCEPTING_TRAFFIC) return true;
+
+        response.setIntHeader(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS);
+        throw ApiException.serviceUnavailable("系统正在准备或停止服务，请稍后重试");
     }
 }

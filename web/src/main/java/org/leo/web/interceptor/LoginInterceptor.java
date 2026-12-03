@@ -16,13 +16,9 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.Map;
 
-/**
- * 登录与权限拦截器，仅作用于 /platform/** API 路径。
- * 路径级别的排除（login/status/setup）由 WebConfig 中的 excludePathPatterns 控制。
- */
+/** 登录与权限拦截器；适用路径和公开入口由 WebConfig 统一维护。 */
 @Component
 public class LoginInterceptor implements HandlerInterceptor {
     private static final Logger logger = LoggerFactory.getLogger(LoginInterceptor.class);
@@ -40,44 +36,37 @@ public class LoginInterceptor implements HandlerInterceptor {
         }
 
         if (!(handler instanceof HandlerMethod handlerMethod)) {
-            writeJsonError(response, HttpServletResponse.SC_FORBIDDEN, ApiResponse.forbidden("禁止访问"));
-            return false;
+            return reject(response, HttpServletResponse.SC_FORBIDDEN, "禁止访问");
         }
 
         User user = permissionService.getCurrentUser(request);
         if (user == null) {
-            writeJsonError(response, HttpServletResponse.SC_UNAUTHORIZED, ApiResponse.unauthorized("用户未登录"));
-            return false;
+            return reject(response, HttpServletResponse.SC_UNAUTHORIZED, "用户未登录");
         }
 
         String requestPath = request.getRequestURI().substring(request.getContextPath().length());
         if (user.requiresPasswordChange() && !isPasswordChangePath(requestPath)) {
-            HashMap<String, Object> body = ApiResponse.forbidden("请先更新密码后继续使用");
-            body.put("data", Map.of("passwordChangeRequired", true));
-            writeJsonError(response, HttpServletResponse.SC_FORBIDDEN, body);
-            return false;
+            return reject(response, HttpServletResponse.SC_FORBIDDEN, "请先更新密码后继续使用",
+                    Map.of("passwordChangeRequired", true));
         }
 
-        boolean adminNamespace = requestPath.startsWith("/platform/admin/");
-        boolean roleAwareEndpoint = !adminNamespace
-                || handlerMethod.hasMethodAnnotation(RoleAwareAdminEndpoint.class)
-                || handlerMethod.getBeanType().isAnnotationPresent(RoleAwareAdminEndpoint.class);
-        if (adminNamespace && !roleAwareEndpoint) {
-            if (!AccessPolicy.isAdmin(user)) {
-                writeJsonError(response, HttpServletResponse.SC_FORBIDDEN, ApiResponse.forbidden("管理员权限不足"));
-                return false;
-            }
-        }
-
-        boolean adminOnlyEndpoint = handlerMethod.hasMethodAnnotation(AdminOnlyEndpoint.class)
-                || handlerMethod.getBeanType().isAnnotationPresent(AdminOnlyEndpoint.class);
-        if (adminOnlyEndpoint && !AccessPolicy.isAdmin(user)) {
-            writeJsonError(response, HttpServletResponse.SC_FORBIDDEN,
-                    ApiResponse.forbidden("管理员权限不足"));
-            return false;
+        if (requiresAdmin(handlerMethod, requestPath) && !AccessPolicy.isAdmin(user)) {
+            return reject(response, HttpServletResponse.SC_FORBIDDEN, "管理员权限不足");
         }
 
         return true;
+    }
+
+    private static boolean requiresAdmin(HandlerMethod handler, String requestPath) {
+        Class<?> controller = handler.getBeanType();
+        // 显式管理员限制优先于控制器自行处理角色的声明。
+        if (handler.hasMethodAnnotation(AdminOnlyEndpoint.class)
+                || controller.isAnnotationPresent(AdminOnlyEndpoint.class)) {
+            return true;
+        }
+        return requestPath.startsWith("/platform/admin/")
+                && !handler.hasMethodAnnotation(RoleAwareAdminEndpoint.class)
+                && !controller.isAnnotationPresent(RoleAwareAdminEndpoint.class);
     }
 
     private boolean isPasswordChangePath(String requestPath) {
@@ -85,7 +74,13 @@ public class LoginInterceptor implements HandlerInterceptor {
                 || "/platform/user/logout".equals(requestPath);
     }
 
-    private void writeJsonError(HttpServletResponse response, int status, Object body) {
+    private static boolean reject(HttpServletResponse response, int status, String message) {
+        return reject(response, status, message, null);
+    }
+
+    private static boolean reject(HttpServletResponse response, int status, String message, Map<String, Object> data) {
+        var body = ApiResponse.error(status, message);
+        if (data != null) body.put("data", data);
         response.setStatus(status);
         response.setCharacterEncoding("UTF-8");
         response.setContentType("application/json;charset=UTF-8");
@@ -94,5 +89,6 @@ public class LoginInterceptor implements HandlerInterceptor {
         } catch (IOException e) {
             logger.error("写入登录拦截器错误响应失败", e);
         }
+        return false;
     }
 }

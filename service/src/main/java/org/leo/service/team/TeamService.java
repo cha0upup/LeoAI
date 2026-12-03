@@ -58,22 +58,23 @@ public class TeamService {
     }
 
     public Team getTeamById(String teamId) {
-        if (teamId == null || teamId.isBlank()) return null;
-        return teamMapper.findTeamById(teamId.trim());
+        String id = nullableText(teamId);
+        return id == null ? null : teamMapper.findTeamById(id);
     }
 
     public boolean existsTeamById(String teamId) {
-        return teamId != null && !teamId.isBlank() && teamMapper.existsTeamById(teamId.trim());
+        String id = nullableText(teamId);
+        return id != null && teamMapper.existsTeamById(id);
     }
 
     public Team getTeamByName(String teamName) {
-        if (teamName == null || teamName.isBlank()) return null;
-        return teamMapper.findTeamByName(teamName.trim());
+        String name = nullableText(teamName);
+        return name == null ? null : teamMapper.findTeamByName(name);
     }
 
     public List<Team> getTeamsByLeader(String leaderId) {
-        if (leaderId == null || leaderId.isBlank()) return new ArrayList<>();
-        List<Team> teams = teamMapper.findTeamsByLeaderId(leaderId.trim());
+        String id = nullableText(leaderId);
+        List<Team> teams = id == null ? null : teamMapper.findTeamsByLeaderId(id);
         return teams != null ? teams : new ArrayList<>();
     }
 
@@ -83,10 +84,8 @@ public class TeamService {
     @Transactional
     public Team createWithLeader(Team team) {
         if (team == null) throw failure(VALIDATION, "team参数不能为空");
-        String leaderId = nullableText(team.getLeaderId());
-        if (leaderId == null) throw failure(VALIDATION, "leaderId不能为空");
-        String teamName = nullableText(team.getTeamName());
-        if (teamName == null) throw failure(VALIDATION, "teamName不能为空");
+        String leaderId = requireText(team.getLeaderId(), "leaderId");
+        String teamName = requireText(team.getTeamName(), "teamName");
         requireMaxLength(leaderId, MAX_ID_LENGTH, "leaderId");
         requireMaxLength(teamName, MAX_TEAM_NAME_LENGTH, "teamName");
         team.setLeaderId(leaderId);
@@ -98,15 +97,13 @@ public class TeamService {
             throw failure(CONFLICT, "所选队长已加入团队，请重新选择");
         }
         requireAvailableTeamName(teamName, null);
-        if (team.getTeamId() == null || team.getTeamId().isBlank()) {
-            team.setTeamId(UUID.randomUUID().toString());
-        } else {
-            team.setTeamId(team.getTeamId().trim());
-            requireMaxLength(team.getTeamId(), MAX_ID_LENGTH, "teamId");
-        }
-        if (existsTeamById(team.getTeamId())) throw failure(VALIDATION, "teamId已存在");
+        String teamId = nullableText(team.getTeamId());
+        if (teamId == null) teamId = UUID.randomUUID().toString();
+        team.setTeamId(teamId);
+        requireMaxLength(teamId, MAX_ID_LENGTH, "teamId");
+        if (existsTeamById(teamId)) throw failure(VALIDATION, "teamId已存在");
 
-        assignLeader(leader, team.getTeamId());
+        assignLeader(leader, teamId);
         if (!addTeam(team)) throw failure(PERSISTENCE, "创建团队失败");
         return team;
     }
@@ -168,11 +165,10 @@ public class TeamService {
         if (!userService.updateUser(leader)) throw failure(PERSISTENCE, "更新团队负责人失败");
     }
 
-    /** Deletes a team and detaches its members without changing administrator privileges. */
+    /** 删除团队并解除成员归属，保留管理员的全局角色。 */
     @Transactional
     public Team deleteWithMembers(String teamId) {
-        if (teamId == null || teamId.isBlank()) throw failure(VALIDATION, "id不能为空");
-        String normalized = teamId.trim();
+        String normalized = requireText(teamId, "id");
         Team team = getTeamById(normalized);
         if (team == null) throw failure(NOT_FOUND, "团队不存在");
         if (ADMIN_TEAM_ID.equals(team.getTeamId()) || ADMIN_TEAM_NAME.equals(team.getTeamName())) {
@@ -200,5 +196,11 @@ public class TeamService {
 
     private static String nullableText(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static String requireText(String value, String field) {
+        String text = nullableText(value);
+        if (text == null) throw failure(VALIDATION, field + "不能为空");
+        return text;
     }
 }

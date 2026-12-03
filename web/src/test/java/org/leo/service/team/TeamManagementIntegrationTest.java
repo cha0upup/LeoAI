@@ -41,6 +41,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -104,6 +105,26 @@ class TeamManagementIntegrationTest {
         User leader = users.getUserById("leader");
         assertEquals("team", leader.getTeamId());
         assertEquals(privilege.equals("admin") ? "admin" : "leader", leader.getPrivilege());
+    }
+
+    @Test
+    void creationWithoutATeamIdUsesTheSameGeneratedIdForTheTeamAndItsLeader() throws Exception {
+        seedMembership();
+        seedUser("candidate", "normal", null);
+
+        teamHttp().perform(post("/platform/admin/teams").session(teamSession("admin"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"teamName":" Operations ","leaderId":"candidate"}
+                                """))
+                .andExpect(status().isOk());
+
+        Team created = teams.getTeamByName("Operations");
+        assertNotNull(created);
+        String teamId = created.getTeamId();
+        assertEquals(teamId, UUID.fromString(teamId).toString());
+        assertEquals("candidate", created.getLeaderId());
+        assertAccount("candidate", "leader", teamId);
     }
 
     @Test

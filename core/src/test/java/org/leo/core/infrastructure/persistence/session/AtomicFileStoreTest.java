@@ -101,6 +101,24 @@ class AtomicFileStoreTest {
     }
 
     @Test
+    void keepsTheOriginalWriteErrorWhenTemporaryFileCleanupAlsoFails() throws Exception {
+        Path target = root.resolve("state.json");
+        Files.writeString(target, "previous content");
+        var writeFailure = new IOException("fixture move failed");
+        var cleanupFailure = new IOException("fixture cleanup failed");
+        try (var files = mockStatic(Files.class, CALLS_REAL_METHODS)) {
+            files.when(() -> Files.move(any(Path.class), eq(target),
+                    eq(StandardCopyOption.ATOMIC_MOVE), eq(StandardCopyOption.REPLACE_EXISTING))).thenThrow(writeFailure);
+            files.when(() -> Files.deleteIfExists(any(Path.class))).thenThrow(cleanupFailure);
+
+            IOException thrown = assertThrows(IOException.class, () -> store.writeText(target.toFile(), "new content"));
+            assertSame(writeFailure, thrown);
+            assertArrayEquals(new Throwable[]{cleanupFailure}, thrown.getSuppressed());
+        }
+        assertEquals("previous content", store.readText(target.toFile()));
+    }
+
+    @Test
     @Timeout(30)
     void concurrentReadersOnlyObserveCompleteCommittedVersions() throws Exception {
         Path target = root.resolve("shared.txt");

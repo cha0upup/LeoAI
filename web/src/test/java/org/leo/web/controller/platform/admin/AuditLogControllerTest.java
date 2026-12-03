@@ -40,11 +40,13 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
+import static org.hamcrest.Matchers.contains;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.*;
@@ -364,6 +366,28 @@ class AuditLogControllerTest {
     }
 
     @Test
+    void modeUpdateReturnsTheOrderedOptionsAndRecordsTheCanonicalMode() throws Exception {
+        var config = mock(SystemConfigService.class);
+        when(config.getString(AuditPolicyService.CONFIG_KEY_AUDIT_MODE, AuditPolicyService.MODE_ON))
+                .thenReturn(AuditPolicyService.MODE_ON);
+        var policy = new AuditPolicyService(config);
+        var mvc = MockMvcBuilders.standaloneSetup(
+                new AuditLogController(mock(AuditLogService.class), policy, permissions, auditRecorder)).build();
+        String path = "/platform/admin/audit-logs/mode";
+
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\" OFF \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.mode").value("off"))
+                .andExpect(jsonPath("$.data.label").value("完全关闭"))
+                .andExpect(jsonPath("$.data.options[*].value").value(contains("on", "write", "off")))
+                .andExpect(jsonPath("$.data.options[*].label").value(contains("开启", "关闭低风险读操作", "完全关闭")));
+        verify(config).setString(eq(AuditPolicyService.CONFIG_KEY_AUDIT_MODE), eq("off"), anyString());
+        verify(auditRecorder).logSystemOperation(any(), eq(AuditPolicyService.OPERATION_AUDIT_MODE_CHANGE),
+                eq("变更审计模式"), eq(path), eq(Map.of("oldMode", "on", "newMode", "off", "newModeLabel", "完全关闭")),
+                eq(200), eq("审计模式已更新为完全关闭"), eq("SUCCESS"), isNull(), any(), eq(true));
+    }
+
+    @Test
     void failedAuditConfigurationWriteKeepsThePersistedAndCachedMode(@TempDir Path temp) throws Exception {
         var source = SqliteTestDatabase.create(temp.resolve("audit-config.db"));
         var configuration = SqliteTestDatabase.myBatisConfiguration(source);
@@ -592,6 +616,9 @@ class AuditLogControllerTest {
             storedMvc.perform(get(path + "operations").param("days", "1")).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data[0].count").value(1));
             storedMvc.perform(get(path + "trend").param("days", "1")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].date").value("01-02"))
+                    .andExpect(jsonPath("$.data[0].day").value("2026-01-02"))
                     .andExpect(jsonPath("$.data[0].count").value(1));
         }
     }

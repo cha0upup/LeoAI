@@ -6,8 +6,14 @@ import static org.leo.service.user.UserService.PRIVILEGE_ADMIN;
 import static org.leo.service.user.UserService.PRIVILEGE_LEADER;
 import static org.leo.service.user.UserService.PRIVILEGE_NORMAL;
 
-/** Shared account-field conventions for web and AI administration. */
+/** 账号字段的共享规则。 */
 public final class UserAccountPolicy {
+    /** Web 接口共用字段长度上限；各入口仍按自身规则处理空白和格式。 */
+    public static final int MAX_USERNAME_LENGTH = 100;
+    public static final int MAX_EMAIL_LENGTH = 100;
+    public static final int MAX_PHONE_LENGTH = 20;
+
+    static final String BUILT_IN_ADMIN = "admin";
 
     private UserAccountPolicy() {
     }
@@ -29,6 +35,6 @@ public final class UserAccountPolicy {
     }
 
     public static boolean isBuiltInAdmin(User user) {
-        return user != null && ("admin".equals(user.getUserId()) || "admin".equals(user.getUserName()));
+        return user != null && (BUILT_IN_ADMIN.equals(user.getUserId()) || BUILT_IN_ADMIN.equals(user.getUserName()));
     }
 }

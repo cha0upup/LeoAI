@@ -39,17 +39,18 @@ public class UserService {
     // ── 查询 ─────────────────────────────────────────────────────────────────────
 
     public User getUserById(String userId) {
-        if (userId == null || userId.isBlank()) return null;
-        return normalize(userMapper.findUserById(userId.trim()));
+        String id = normalizeLookupKey(userId);
+        return id == null ? null : normalizeLoadedAccount(userMapper.findUserById(id));
     }
 
     public User getUserByName(String userName) {
-        if (userName == null || userName.isBlank()) return null;
-        return normalize(userMapper.findUserByUsername(userName.trim()));
+        String name = normalizeLookupKey(userName);
+        return name == null ? null : normalizeLoadedAccount(userMapper.findUserByUsername(name));
     }
 
     public boolean isUserNameTaken(String userName) {
-        return userName != null && !userName.isBlank() && userMapper.existsUserByUsername(userName.trim());
+        String name = normalizeLookupKey(userName);
+        return name != null && userMapper.existsUserByUsername(name);
     }
 
     public List<User> getAllUsers() {
@@ -57,13 +58,14 @@ public class UserService {
     }
 
     public List<User> getUsersByTeamId(String teamId) {
-        if (teamId == null || teamId.isBlank()) return new ArrayList<>();
-        return normalizeUserList(userMapper.findUsersByTeamId(teamId.trim()));
+        String id = normalizeLookupKey(teamId);
+        return normalizeUserList(id == null ? null : userMapper.findUsersByTeamId(id));
     }
 
     public List<User> getUsersWithoutTeam() {
         List<User> users = userMapper.findUsersWithoutTeam();
-        return users == null ? List.of() : users.stream().filter(Objects::nonNull).map(this::normalize).toList();
+        return users == null ? List.of() : users.stream().filter(Objects::nonNull)
+                .map(UserService::normalizeLoadedAccount).toList();
     }
 
     public List<UserOption> getUserOptionsWithoutTeam() {
@@ -78,34 +80,29 @@ public class UserService {
 
     public boolean addUser(User user) {
         if (user == null) throw new IllegalArgumentException("user不能为空");
-        String now = now();
-        return userMapper.insertUser(user, now);
+        return userMapper.insertUser(user, now());
     }
 
-    /** Updates a previously read account snapshot; false means it changed or disappeared. */
+    /** 按读取时的版本更新账号；版本不匹配或账号已删除时返回 false。 */
     public boolean updateUser(User user) {
-        if (user == null || user.getUserId() == null || user.getUserId().isBlank()) {
-            throw new IllegalArgumentException("userId不能为空");
-        }
-        String now = now();
-        if (!userMapper.updateUserById(user, now)) return false;
+        requireAccountId(user);
+        String updatedAt = now();
+        if (!userMapper.updateUserById(user, updatedAt)) return false;
         user.setAccountRevision(user.getAccountRevision() + 1);
-        user.setUpdateTime(now);
+        user.setUpdateTime(updatedAt);
         return true;
     }
 
-    /** Writes only editable profile fields and leaves the verified account snapshot untouched. */
+    /** 只更新可编辑的个人资料字段，保留传入的账号快照。 */
     public User updateProfile(User verifiedUser, String email, String phone, String remark) {
         return userMapper.updateProfile(verifiedUser.getUserId(), verifiedUser.getAccountRevision(),
                 email, phone, remark, now());
     }
 
-    /** Deletes only the account version checked by the caller, if it no longer owns a project or leads a team. */
+    /** 仅删除调用方校验过的账号版本；仍负责项目或团队时拒绝删除。 */
     public boolean deleteUser(User checkedUser) {
-        if (checkedUser == null || checkedUser.getUserId() == null || checkedUser.getUserId().isBlank()) {
-            throw new IllegalArgumentException("userId不能为空");
-        }
-        return userMapper.deleteUser(checkedUser.getUserId(), checkedUser.getAccountRevision());
+        String accountId = requireAccountId(checkedUser);
+        return userMapper.deleteUser(accountId, checkedUser.getAccountRevision());
     }
 
     /** Updates membership without rewriting unrelated account fields. */
@@ -119,7 +116,7 @@ public class UserService {
         if (userId == null || userId.isBlank()) {
             throw new IllegalArgumentException("userId不能为空");
         }
-        return normalize(userMapper.recordSuccessfulLogin(userId.trim(), verifiedPasswordHash, now()));
+        return normalizeLoadedAccount(userMapper.recordSuccessfulLogin(userId.trim(), verifiedPasswordHash, now()));
     }
 
     // ── 权限校验 ─────────────────────────────────────────────────────────────────
@@ -169,13 +166,25 @@ public class UserService {
 
     // ── 私有工具 ─────────────────────────────────────────────────────────────────
 
-    private List<User> normalizeUserList(List<User> users) {
+    private static String normalizeLookupKey(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static String requireAccountId(User user) {
+        String accountId = user == null ? null : user.getUserId();
+        if (accountId == null || accountId.isBlank()) {
+            throw new IllegalArgumentException("userId不能为空");
+        }
+        return accountId;
+    }
+
+    private static List<User> normalizeUserList(List<User> users) {
         if (users == null) return new ArrayList<>();
-        for (User user : users) normalize(user);
+        for (User user : users) normalizeLoadedAccount(user);
         return users;
     }
 
-    private User normalize(User user) {
+    private static User normalizeLoadedAccount(User user) {
         if (user == null) return null;
         user.setPrivilege(UserAccountPolicy.normalizePrivilege(user.getPrivilege()));
         if (user.getPasswordChangeRequired() == null) {

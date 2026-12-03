@@ -1,6 +1,8 @@
 package org.leo.web.controller.platform;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.leo.core.entity.User;
 import org.leo.core.entity.Team;
 import org.leo.core.util.PasswordUtil;
@@ -84,6 +86,37 @@ class LoginControllerTest {
         assertEquals(5L, data.get("accountRevision"));
         assertEquals("stored-hash", user.getPassword());
         verifyNoInteractions(userService);
+    }
+
+    @Test
+    void rejectsAnOverlongLoginPasswordBeforeLookingUpTheAccount() {
+        var request = new MockHttpServletRequest();
+        var input = new LoginRequest("alice", "x".repeat(PasswordPolicy.MAX_LENGTH + 1));
+
+        ApiException error = assertThrows(ApiException.class, () -> controller.login(request, input));
+
+        assertEquals(400, error.getCode());
+        assertEquals("用户名或密码长度超出限制", error.getMessage());
+        verifyNoInteractions(userService, loginAttemptService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {100, 101})
+    void checksTheUsernameLengthAfterTrimming(int length) {
+        var request = new MockHttpServletRequest();
+        String name = "x".repeat(length);
+        var input = new LoginRequest(" " + name + " ", "fixture-password");
+
+        var error = assertThrows(ApiException.class, () -> controller.login(request, input));
+
+        if (length == 100) {
+            assertEquals(401, error.getCode());
+            verify(userService).getUserByName(name);
+        } else {
+            assertEquals(400, error.getCode());
+            assertEquals("用户名或密码长度超出限制", error.getMessage());
+            verifyNoInteractions(userService, loginAttemptService);
+        }
     }
 
     @Test

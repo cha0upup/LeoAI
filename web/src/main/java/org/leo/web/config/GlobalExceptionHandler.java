@@ -11,6 +11,7 @@ import org.leo.web.application.UseCaseException;
 import org.leo.web.exception.ApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -118,9 +119,19 @@ public class GlobalExceptionHandler {
         } else {
             logger.warn("API业务异常: {}", error.getMessage());
         }
-        HashMap<String, Object> body = ApiResponse.error(status.value(), error.getMessage());
+        return errorResponse(status, error.getMessage(), details);
+    }
+
+    private static ResponseEntity<HashMap<String, Object>> errorResponse(
+            HttpStatus status, String message, Map<String, Object> details) {
+        HashMap<String, Object> body = ApiResponse.error(status.value(), message);
+        // 附加诊断信息不覆盖统一响应中的状态码和公开文案。
         details.forEach(body::putIfAbsent);
         return ResponseEntity.status(status).body(body);
+    }
+
+    private static ResponseEntity<HashMap<String, Object>> errorResponse(HttpStatus status, String message) {
+        return errorResponse(status, message, Map.of());
     }
 
     /**
@@ -129,13 +140,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<HashMap<String, Object>> handleIllegalArgument(IllegalArgumentException e) {
         logger.warn("请求参数错误: {}", e.getMessage());
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ApiResponse.badRequest(e.getMessage()));
+        return errorResponse(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<HashMap<String, Object>> handleInvalidJson(HttpMessageNotReadableException error) {
-        return ResponseEntity.badRequest().body(ApiResponse.badRequest("请求 JSON 格式不正确"));
+        return errorResponse(HttpStatus.BAD_REQUEST, "请求 JSON 格式不正确");
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
@@ -146,34 +156,29 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<HashMap<String, Object>> handleUnsupportedMediaType(HttpMediaTypeNotSupportedException error) {
-        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
-                .body(ApiResponse.error(415, "请使用 application/json 提交请求"));
+        return errorResponse(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "请使用 application/json 提交请求");
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<HashMap<String, Object>> handleUploadTooLarge() {
-        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
-                .body(ApiResponse.error(HttpStatus.PAYLOAD_TOO_LARGE.value(), "文件或表单超过上传大小限制"));
+        return errorResponse(HttpStatus.PAYLOAD_TOO_LARGE, "文件或表单超过上传大小限制");
     }
 
     @ExceptionHandler(FileStoreException.class)
     public ResponseEntity<HashMap<String, Object>> handleFileStore(FileStoreException error) {
         String traceId = UUID.randomUUID().toString();
         logger.error("存储读取异常 traceId={}, reason={}, path={}", traceId, error.getReason(), error.getPath(), error);
-        HashMap<String, Object> body = ApiResponse.error(error.getMessage());
-        body.put("traceId", traceId);
-        body.put("storageError", error.getReason().name());
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);
+        return errorResponse(HttpStatus.INTERNAL_SERVER_ERROR, error.getMessage(),
+                Map.of("traceId", traceId, "storageError", error.getReason().name()));
     }
 
-    /** Missing static files are normal 404s, including stale hashed chunks requested by old tabs. */
+    /** 旧页面请求已替换的静态资源时也返回普通 404，并避免缓存该结果。 */
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<HashMap<String, Object>> handleNoResourceFound(NoResourceFoundException e,
                                                                           HttpServletResponse response) {
         logger.debug("静态资源不存在: {}", e.getResourcePath());
-        response.setHeader("Cache-Control", "no-store");
-        return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(ApiResponse.notFound("静态资源不存在"));
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        return errorResponse(HttpStatus.NOT_FOUND, "静态资源不存在");
     }
 
     /**
@@ -187,10 +192,7 @@ public class GlobalExceptionHandler {
     private ResponseEntity<HashMap<String, Object>> internalError(String message, Exception error) {
         String traceId = UUID.randomUUID().toString();
         logger.error("请求处理失败 traceId={}", traceId, error);
-        HashMap<String, Object> body = ApiResponse.error(message);
-        body.put("traceId", traceId);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(body);
+        return errorResponse(HttpStatus.INTERNAL_SERVER_ERROR, message, Map.of("traceId", traceId));
     }
 
     @ExceptionHandler(AsyncRequestNotUsableException.class)

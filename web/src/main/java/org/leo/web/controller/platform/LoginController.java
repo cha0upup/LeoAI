@@ -27,6 +27,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
+import static org.leo.service.user.UserAccountPolicy.MAX_EMAIL_LENGTH;
+import static org.leo.service.user.UserAccountPolicy.MAX_PHONE_LENGTH;
+import static org.leo.service.user.UserAccountPolicy.MAX_USERNAME_LENGTH;
+
 /**
  * 用户登录控制器。
  * Passwords use salted PBKDF2 hashes.
@@ -38,10 +42,6 @@ public class LoginController {
     private static final Logger logger = LoggerFactory.getLogger(LoginController.class);
 
     private static final String SESSION_ATTR_USER  = "user";
-    private static final int MAX_USERNAME_LENGTH = 100;
-    private static final int MAX_PASSWORD_LENGTH = 256;
-    private static final int MAX_EMAIL_LENGTH = 100;
-    private static final int MAX_PHONE_LENGTH = 20;
     private static final int MAX_REMARK_LENGTH = 500;
     private static final String ACCOUNT_CONFLICT_MESSAGE = "账号信息已变化，请刷新后重试";
     private static final Pattern EMAIL_PATTERN =
@@ -69,9 +69,9 @@ public class LoginController {
     @PostMapping("/login")
     public Map<String, Object> login(HttpServletRequest request,
                                      @RequestBody LoginRequest body) {
-        String username = requireText(body != null ? body.username() : null, "username不能为空");
-        String password = requirePassword(body != null ? body.password() : null, "password不能为空");
-        if (username.length() > MAX_USERNAME_LENGTH || password.length() > MAX_PASSWORD_LENGTH) {
+        String username = requireNonBlank(body != null ? body.username() : null, "username不能为空").trim();
+        String password = requireNonBlank(body != null ? body.password() : null, "password不能为空");
+        if (username.length() > MAX_USERNAME_LENGTH || password.length() > PasswordPolicy.MAX_LENGTH) {
             throw ApiException.badRequest("用户名或密码长度超出限制");
         }
         String remoteAddress = request.getRemoteAddr();
@@ -189,8 +189,8 @@ public class LoginController {
     public Map<String, Object> changePassword(HttpServletRequest request,
                                               @RequestBody ChangePasswordRequest body) {
         User sessionUser = permissionService.requireLogin(request);
-        String oldPassword = requirePassword(body != null ? body.oldPassword() : null, "oldPassword不能为空");
-        String newPassword = requirePassword(body != null ? body.newPassword() : null, "newPassword不能为空");
+        String oldPassword = requireNonBlank(body != null ? body.oldPassword() : null, "oldPassword不能为空");
+        String newPassword = requireNonBlank(body != null ? body.newPassword() : null, "newPassword不能为空");
         passwordPolicy.validate(newPassword);
 
         // 密码校验和修改使用独立对象，成功后才替换 Session 用户。
@@ -213,15 +213,8 @@ public class LoginController {
         return ApiResponse.success("密码修改成功");
     }
 
-    private String requireText(String value, String message) {
-        if (value == null || value.isBlank()) {
-            throw ApiException.badRequest(message);
-        }
-        return value.trim();
-    }
-
-    /** Password characters are significant; normalization is reserved for identifiers. */
-    private String requirePassword(String value, String message) {
+    /** 密码需要保留原始字符，只有用户名由调用处去除首尾空白。 */
+    private static String requireNonBlank(String value, String message) {
         if (value == null || value.isBlank()) {
             throw ApiException.badRequest(message);
         }
@@ -230,7 +223,6 @@ public class LoginController {
 
     private Map<String, Object> profileView(User user) {
         Map<String, Object> data = UserViews.profile(user);
-        data.put("accountRevision", user.getAccountRevision());
         Team team = teamService.getTeamById(user.getTeamId());
         data.put("teamName", team != null ? team.getTeamName() : null);
         return data;

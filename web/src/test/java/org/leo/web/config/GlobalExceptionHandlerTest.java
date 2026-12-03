@@ -25,11 +25,17 @@ import org.leo.web.exception.ApiException;
 import org.leo.web.security.DatabaseConnectionResolver;
 import org.leo.web.util.AuditLogUtil;
 import org.leo.web.util.ControllerUtil;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -49,12 +55,47 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class GlobalExceptionHandlerTest {
 
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+    @Test
+    void preservesTheStatusMessageAndAllowHeaderForInvalidRequests() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(new JsonFixtureController())
+                .setControllerAdvice(handler).build();
+
+        mvc.perform(post("/json-fixture").contentType(MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.msg").value("请求 JSON 格式不正确"));
+        mvc.perform(post("/json-fixture").contentType(MediaType.TEXT_PLAIN).content("fixture"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.code").value(415))
+                .andExpect(jsonPath("$.msg").value("请使用 application/json 提交请求"));
+        mvc.perform(get("/json-fixture"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(header().string(HttpHeaders.ALLOW, "POST"))
+                .andExpect(jsonPath("$.code").value(405))
+                .andExpect(jsonPath("$.msg").value("接口不支持当前请求方法"));
+    }
+
+    @Test
+    void keepsStandardErrorEnvelopesAndMissingAssetCacheControl() {
+        assertEquals(Map.of("code", 400, "msg", "参数格式异常"),
+                errorBody(handler.handleIllegalArgument(new IllegalArgumentException("参数格式异常")), 400));
+        assertEquals(Map.of("code", 413, "msg", "文件或表单超过上传大小限制"),
+                errorBody(handler.handleUploadTooLarge(), 413));
+
+        var servletResponse = new MockHttpServletResponse();
+        var response = handler.handleNoResourceFound(
+                new NoResourceFoundException(HttpMethod.GET, "assets/fixture.js"), servletResponse);
+        assertEquals(Map.of("code", 404, "msg", "静态资源不存在"), errorBody(response, 404));
+        assertEquals("no-store", servletResponse.getHeader(HttpHeaders.CACHE_CONTROL));
+    }
 
     @ParameterizedTest
     @MethodSource("businessFailures")
@@ -188,9 +229,11 @@ class GlobalExceptionHandlerTest {
         var response = mvc.perform(get("/storage-fixture")).andReturn().getResponse();
         assertEquals(500, response.getStatus());
         String body = response.getContentAsString(StandardCharsets.UTF_8);
-        assertTrue(body.contains(corrupt ? "INVALID_CONTENT" : "READ_FAILED"), body);
-        assertTrue(body.contains("traceId"));
-        assertTrue(body.contains("fixture.json"));
+        var payload = new ObjectMapper().readTree(body);
+        assertEquals(500, payload.path("code").asInt());
+        assertEquals(corrupt ? "INVALID_CONTENT" : "READ_FAILED", payload.path("storageError").asText());
+        assertEquals(corrupt ? "文件内容损坏: fixture.json" : "读取文件失败: fixture.json", payload.path("msg").asText());
+        assertNotNull(UUID.fromString(payload.path("traceId").asText()));
         assertFalse(body.contains(temp.toString()));
         assertFalse(body.contains("private-content"));
     }
@@ -201,6 +244,13 @@ class GlobalExceptionHandlerTest {
         assertNotNull(body);
         assertEquals(code, body.get("code"));
         return body;
+    }
+
+    @RestController
+    static class JsonFixtureController {
+        @PostMapping(value = "/json-fixture", consumes = MediaType.APPLICATION_JSON_VALUE)
+        void write(@RequestBody Map<String, Object> body) {
+        }
     }
 
     @RestController

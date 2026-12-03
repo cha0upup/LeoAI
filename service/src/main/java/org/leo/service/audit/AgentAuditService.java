@@ -6,7 +6,6 @@ import org.leo.core.entity.User;
 import org.leo.core.agent.AbstractAgentNode;
 import org.leo.core.session.AgentNodeSession;
 import org.leo.core.session.AgentNodeSessionContainer;
-import org.leo.core.util.json.JsonUtil;
 import org.leo.service.user.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -98,15 +97,7 @@ public class AgentAuditService {
             auditLog.setStatus(status);
             auditLog.setErrorMessage(errorMessage);
             auditLog.setRemark("AI_TOOL");
-            if (requestParams != null) {
-                Map<String, Object> sanitizedParams = AuditParameterSanitizer.sanitize(requestParams);
-                try {
-                    auditLog.setRequestParams(JsonUtil.toJsonString(sanitizedParams));
-                } catch (Exception e) {
-                    logger.warn("序列化 AI 审计参数失败: {}", e.getMessage());
-                    auditLog.setRequestParams(sanitizedParams.toString());
-                }
-            }
+            auditLog.setRequestParams(AuditParameterSanitizer.serializeForAudit(requestParams));
             auditLogService.insertAuditLog(auditLog);
         } catch (Exception e) {
             logger.error("记录 AI 审计日志失败: {}", e.getMessage(), e);
