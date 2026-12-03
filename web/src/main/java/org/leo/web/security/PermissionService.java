@@ -15,6 +15,8 @@ import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 
+import static org.leo.service.user.UserAccountPolicy.isEnabled;
+
 /**
  * Web 层权限入口，负责把纯规则和需要查库的链路判断组合起来。
  */
@@ -72,10 +74,6 @@ public class PermissionService {
         session.setAttribute(SESSION_ATTR_USER, fresh);
         request.setAttribute(REQUEST_ATTR_VERIFIED_USER, new VerifiedUser(session, fresh, fresh.getUserId(), this));
         return fresh;
-    }
-
-    private static boolean isEnabled(User user) {
-        return user != null && Integer.valueOf(1).equals(user.getStatus());
     }
 
     /** 控制器门面只接受当前请求中已经校验过的登录身份。 */

@@ -30,6 +30,7 @@ import java.util.regex.Pattern;
 import static org.leo.service.user.UserAccountPolicy.MAX_EMAIL_LENGTH;
 import static org.leo.service.user.UserAccountPolicy.MAX_PHONE_LENGTH;
 import static org.leo.service.user.UserAccountPolicy.MAX_USERNAME_LENGTH;
+import static org.leo.service.user.UserAccountPolicy.isEnabled;
 
 /**
  * 用户登录控制器。
@@ -85,14 +86,14 @@ public class LoginController {
             loginAttemptService.recordFailure(username, remoteAddress);
             throw ApiException.unauthorized("用户名或密码错误");
         }
-        if (!Integer.valueOf(1).equals(user.getStatus())) {
+        if (!isEnabled(user)) {
             loginAttemptService.recordFailure(username, remoteAddress);
             throw ApiException.forbidden("账号已禁用，请联系管理员");
         }
 
         User authenticated = userService.recordSuccessfulLogin(user.getUserId(), user.getPassword());
-        if (authenticated == null || !Integer.valueOf(1).equals(authenticated.getStatus())
-                || !Objects.equals(user.getPassword(), authenticated.getPassword())) {
+        // 写入后核对最新账号，避免为同时被禁用或更换凭据的账号建立会话。
+        if (!isEnabled(authenticated) || !Objects.equals(user.getPassword(), authenticated.getPassword())) {
             throw ApiException.unauthorized("账号凭据已更新，请重新登录");
         }
         loginAttemptService.recordSuccess(username, remoteAddress);

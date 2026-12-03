@@ -2,6 +2,7 @@ package org.leo.web.controller.platform;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.leo.core.entity.User;
 import org.leo.core.entity.Team;
@@ -206,20 +207,23 @@ class LoginControllerTest {
         verify(loginAttemptService).recordFailure("missing", "127.0.0.1");
     }
 
-    @Test
-    void rejectsDisabledUserEvenWhenPasswordIsCorrect() {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(ints = {0, 2})
+    void rejectsAccountsWithoutAnEnabledStatusEvenWhenPasswordIsCorrect(Integer status) {
         User user = new User();
         user.setUserId("disabled-user");
         user.setUserName("disabled");
         user.setPassword(PasswordUtil.hash("secret"));
-        user.setStatus(0);
+        user.setStatus(status);
         when(userService.getUserByName("disabled")).thenReturn(user);
 
+        var request = new MockHttpServletRequest();
         ApiException error = assertThrows(ApiException.class,
-                () -> controller.login(new MockHttpServletRequest(),
-                        new LoginRequest("disabled", "secret")));
+                () -> controller.login(request, new LoginRequest("disabled", "secret")));
 
         assertEquals(403, error.getCode());
+        assertNull(request.getSession(false));
         verify(loginAttemptService).recordFailure("disabled", "127.0.0.1");
     }
 

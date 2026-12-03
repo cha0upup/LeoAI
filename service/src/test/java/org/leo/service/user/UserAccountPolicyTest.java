@@ -26,6 +26,15 @@ class UserAccountPolicyTest {
     }
 
     @Test
+    void readingAnAccountDoesNotDefaultItsStatusToEnabled() {
+        assertFalse(UserAccountPolicy.isEnabled(null));
+        User user = new User();
+        assertFalse(UserAccountPolicy.isEnabled(user));
+        user.setStatus(1);
+        assertTrue(UserAccountPolicy.isEnabled(user));
+    }
+
+    @Test
     void protectsTheBuiltInAccountByIdOrName() {
         User user = new User();
         assertFalse(UserAccountPolicy.isBuiltInAdmin(user));

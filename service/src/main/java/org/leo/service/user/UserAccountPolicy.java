@@ -14,6 +14,8 @@ public final class UserAccountPolicy {
     public static final int MAX_PHONE_LENGTH = 20;
 
     static final String BUILT_IN_ADMIN = "admin";
+    private static final int STATUS_DISABLED = 0;
+    private static final int STATUS_ENABLED = 1;
 
     private UserAccountPolicy() {
     }
@@ -25,13 +27,18 @@ public final class UserAccountPolicy {
     }
 
     public static boolean isValidStatus(int status) {
-        return status == 0 || status == 1;
+        return status == STATUS_DISABLED || status == STATUS_ENABLED;
     }
 
     public static int normalizeStatus(Integer status, Integer fallback) {
-        if (status == null) return fallback != null ? fallback : 1;
+        if (status == null) return fallback != null ? fallback : STATUS_ENABLED;
         if (!isValidStatus(status)) throw new IllegalArgumentException("status 仅接受整数 0 或 1");
         return status;
+    }
+
+    /** 读取已有账号时须明确标记为启用，不沿用新增账号时的默认值。 */
+    public static boolean isEnabled(User user) {
+        return user != null && Integer.valueOf(STATUS_ENABLED).equals(user.getStatus());
     }
 
     public static boolean isBuiltInAdmin(User user) {
