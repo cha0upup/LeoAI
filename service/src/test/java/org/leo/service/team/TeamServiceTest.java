@@ -58,6 +58,24 @@ class TeamServiceTest {
         verifyNoInteractions(mapper, users);
     }
 
+    @Test
+    void stopsBeforeWritingWhenTheTeamToUpdateOrDeleteIsMissing() {
+        Team patch = new Team();
+        patch.setTeamId(" Team-A ");
+        patch.setLeaderId("other-leader");
+
+        var updateError = assertThrows(TeamOperationException.class, () -> teams.updateTeam(patch));
+        var deleteError = assertThrows(TeamOperationException.class, () -> teams.deleteWithMembers(" Team-A "));
+
+        assertEquals(TeamOperationException.Kind.NOT_FOUND, updateError.getKind());
+        assertEquals(updateError.getKind(), deleteError.getKind());
+        assertEquals("团队不存在", updateError.getMessage());
+        assertEquals(updateError.getMessage(), deleteError.getMessage());
+        verify(mapper, times(2)).findTeamById("Team-A");
+        verifyNoMoreInteractions(mapper);
+        verifyNoInteractions(users);
+    }
+
     private static void assertValidationError(String message, Runnable action) {
         var error = assertThrows(TeamOperationException.class, action::run);
         assertEquals(TeamOperationException.Kind.VALIDATION, error.getKind());

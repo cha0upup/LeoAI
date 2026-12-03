@@ -117,11 +117,11 @@ public class TeamService {
 
     @Transactional
     public Team updateTeam(Team patch) {
-        if (patch == null || patch.getTeamId() == null || patch.getTeamId().isBlank()) {
+        String teamId = patch == null ? null : patch.getTeamId();
+        if (teamId == null || teamId.isBlank()) {
             throw failure(VALIDATION, "teamId不能为空");
         }
-        Team team = getTeamById(patch.getTeamId());
-        if (team == null) throw failure(NOT_FOUND, "团队不存在");
+        Team team = requireExistingTeam(teamId);
         String name = nullableText(patch.getTeamName());
         if (name != null) {
             requireMaxLength(name, MAX_TEAM_NAME_LENGTH, "teamName");
@@ -168,17 +168,22 @@ public class TeamService {
     /** 删除团队并解除成员归属，保留管理员的全局角色。 */
     @Transactional
     public Team deleteWithMembers(String teamId) {
-        String normalized = requireText(teamId, "id");
-        Team team = getTeamById(normalized);
-        if (team == null) throw failure(NOT_FOUND, "团队不存在");
+        String id = requireText(teamId, "id");
+        Team team = requireExistingTeam(id);
         if (ADMIN_TEAM_ID.equals(team.getTeamId()) || ADMIN_TEAM_NAME.equals(team.getTeamName())) {
             throw failure(FORBIDDEN, "不能删除内置团队 " + ADMIN_TEAM_NAME);
         }
-        if (teamMapper.hasSharedProjects(normalized)) {
+        if (teamMapper.hasSharedProjects(id)) {
             throw failure(CONFLICT, "该团队仍有共享项目，请先取消相关项目的团队共享");
         }
-        userService.detachTeamMembers(normalized);
-        if (!teamMapper.delTeam(normalized)) throw failure(PERSISTENCE, "删除团队失败");
+        userService.detachTeamMembers(id);
+        if (!teamMapper.delTeam(id)) throw failure(PERSISTENCE, "删除团队失败");
+        return team;
+    }
+
+    private Team requireExistingTeam(String teamId) {
+        Team team = getTeamById(teamId);
+        if (team == null) throw failure(NOT_FOUND, "团队不存在");
         return team;
     }
 

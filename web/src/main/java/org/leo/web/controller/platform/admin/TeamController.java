@@ -6,9 +6,10 @@ import org.leo.core.util.ApiResponse;
 import org.leo.service.team.TeamService;
 import org.leo.web.security.PermissionService;
 import org.leo.web.security.RoleAwareAdminEndpoint;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -37,37 +38,29 @@ public class TeamController {
         this.permissionService = permissionService;
     }
 
-    // ── 查询 ─────────────────────────────────────────────────────────────────────
-
-    @RequestMapping(value = "/teams", method = RequestMethod.GET)
+    @GetMapping("/teams")
     public Map<String, Object> getTeams(HttpServletRequest request) {
         return ApiResponse.success(teamService.getTeamsForUser(permissionService.requireLogin(request)));
     }
-
-    // ── 创建 ─────────────────────────────────────────────────────────────────────
 
     /**
      * 创建团队（仅 admin）。
      * 若未传 teamId，则自动生成 UUID；leaderId 必填且对应用户须尚未加入任何团队。
      */
-    @RequestMapping(value = "/teams", method = RequestMethod.POST)
+    @PostMapping("/teams")
     public Map<String, Object> addTeam(HttpServletRequest request, @RequestBody Team team) {
         requireAdmin(request);
         teamService.createWithLeader(team);
         return ApiResponse.success();
     }
 
-    // ── 删除 ─────────────────────────────────────────────────────────────────────
-
-    @RequestMapping(value = "/teams/delete", method = RequestMethod.POST)
+    @PostMapping("/teams/delete")
     public Map<String, Object> deleteTeam(HttpServletRequest request,
                                           @RequestBody DeleteTeamRequest body) {
         requireAdmin(request);
         teamService.deleteWithMembers(body != null ? body.id() : null);
         return ApiResponse.success();
     }
-
-    // ── 私有工具 ─────────────────────────────────────────────────────────────────
 
     private void requireAdmin(HttpServletRequest request) {
         permissionService.requireAdmin(permissionService.requireLogin(request));

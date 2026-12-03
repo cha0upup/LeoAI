@@ -6,6 +6,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.leo.core.entity.Team;
 import org.leo.core.entity.User;
+import org.leo.service.team.TeamOperationException;
 import org.leo.service.team.TeamService;
 import org.leo.web.config.GlobalExceptionHandler;
 import org.leo.web.exception.ApiException;
@@ -46,6 +47,20 @@ class TeamControllerTest {
         assertEquals("research", team.getValue().getTeamName());
         assertEquals("leader", team.getValue().getLeaderId());
         assertNull(team.getValue().getLeaderName());
+        verify(permissions).requireAdmin(caller);
+    }
+
+    @Test
+    void deleteKeepsTheNotFoundResponseForTheRequestedId() throws Exception {
+        when(teams.deleteWithMembers("missing")).thenThrow(
+                new TeamOperationException(TeamOperationException.Kind.NOT_FOUND, "团队不存在"));
+
+        mvc.perform(post("/platform/admin/teams/delete").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":\"missing\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404))
+                .andExpect(jsonPath("$.msg").value("团队不存在"));
+
         verify(permissions).requireAdmin(caller);
     }
 
