@@ -170,6 +170,29 @@ class UserControllerTest {
     }
 
     @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" \t"})
+    void administratorKeepsTeamWhenOmittedAndClearsItWhenBlank(String emptyTeamId) {
+        User target = account("member", "normal", "team-1");
+        when(service.getUserById("member")).thenReturn(target);
+        when(service.updateUser(target)).thenReturn(true);
+        request.getSession().setAttribute("user", account("manager", "admin", null));
+        var params = new HashMap<String, Object>(Map.of(
+                "userId", " member ", "accountRevision", target.getAccountRevision()));
+
+        var omitted = controller.updateUser(request, params);
+
+        assertEquals(200, omitted.get("code"));
+        assertEquals("team-1", target.getTeamId());
+
+        params.put("teamId", emptyTeamId);
+        var cleared = controller.updateUser(request, params);
+
+        assertEquals(200, cleared.get("code"));
+        assertNull(target.getTeamId());
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"\"0\"", "\"disabled\"", "false", "0.5", "2"})
     void rejectsNonCanonicalStatusInCreateAndUpdate(String statusValue) throws Exception {
         User admin = account("manager", "admin", null);

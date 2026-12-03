@@ -11,9 +11,10 @@ import org.leo.service.user.UserService;
 import org.leo.service.user.UserViews;
 import org.leo.web.security.PermissionService;
 import org.leo.web.security.RoleAwareAdminEndpoint;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
@@ -64,7 +65,7 @@ public class UserController {
      * 获取用户列表。
      * admin 返回所有用户；leader 返回自己团队的用户；normal 返回自己。
      */
-    @RequestMapping(value = "/users", method = RequestMethod.GET)
+    @GetMapping("/users")
     public HashMap<String, Object> getUsers(HttpServletRequest request) {
         User caller = permissions.getCurrentUser(request);
         if (caller == null) return ApiResponse.unauthorized("未登录");
@@ -83,12 +84,12 @@ public class UserController {
     /**
      * 获取尚未入队的队长候选，仅返回账号标识和名称。
      */
-    @RequestMapping(value = "/users/no-team", method = RequestMethod.GET)
+    @GetMapping("/users/no-team")
     public HashMap<String, Object> getTeamLeaderOptions(HttpServletRequest request) {
         return readForAdministrator(request, userService::getUserOptionsWithoutTeam);
     }
 
-    @RequestMapping(value = "/users/enabled-options", method = RequestMethod.GET)
+    @GetMapping("/users/enabled-options")
     public HashMap<String, Object> getEnabledUserOptions(HttpServletRequest request) {
         return readForAdministrator(request, userService::getEnabledUserOptions);
     }
@@ -117,17 +118,16 @@ public class UserController {
         public String remark;
     }
 
-    @RequestMapping(value = "/users", method = RequestMethod.POST)
+    @PostMapping("/users")
     public HashMap<String, Object> addUser(HttpServletRequest request, @RequestBody CreateUserRequest input) {
         User caller = permissions.getCurrentUser(request);
         if (caller == null) return ApiResponse.unauthorized("未登录");
         if (input == null) return ApiResponse.badRequest("user参数不能为空");
 
-        String targetName = input.userName;
-        if (targetName == null || targetName.isBlank()) {
+        String targetName = normalizeNullableText(input.userName);
+        if (targetName == null) {
             return ApiResponse.badRequest("用户名不能为空");
         }
-        targetName = targetName.trim();
         if (targetName.length() > MAX_USERNAME_LENGTH) {
             return ApiResponse.badRequest("用户名不能超过 " + MAX_USERNAME_LENGTH + " 个字符");
         }
@@ -147,11 +147,9 @@ public class UserController {
         }
         if (isInvalidStatus(input.status)) return ApiResponse.badRequest(INVALID_STATUS_MESSAGE);
 
-        // 确定目标角色
         String targetPrivilege = normalizePrivilege(input.privilege);
-        String targetTeamId = normalizeNullableId(input.teamId);
+        String targetTeamId = normalizeNullableText(input.teamId);
 
-        // 权限校验
         try {
             userService.checkCreatePermission(caller, targetPrivilege, targetTeamId);
         } catch (SecurityException e) {
@@ -184,14 +182,14 @@ public class UserController {
      * admin 可更新任意非 admin 用户；leader 只能更新自己团队内的 normal 用户。
      * userId 和 accountRevision 必填；password 不为空时使用带盐 PBKDF2 存储。
      */
-    @RequestMapping(value = "/users/update", method = RequestMethod.POST)
+    @PostMapping("/users/update")
     public HashMap<String, Object> updateUser(HttpServletRequest request,
                                                @RequestBody HashMap<String, Object> params) {
         User caller = permissions.getCurrentUser(request);
         if (caller == null) return ApiResponse.unauthorized("未登录");
         if (params == null) return ApiResponse.badRequest("params不能为空");
 
-        String userId = getString(params, "userId");
+        String userId = getTrimmedString(params, "userId");
         if (userId == null) return ApiResponse.badRequest("userId不能为空");
 
         User target = userService.getUserById(userId);
@@ -200,9 +198,11 @@ public class UserController {
         if (targetIsBuiltInAdmin && !UserService.PRIVILEGE_ADMIN.equals(caller.getPrivilege())) {
             return ApiResponse.forbidden("无权修改admin用户");
         }
+        // 省略团队字段时保留归属，显式提交空值时清除归属。
         boolean hasTeamId = params.containsKey("teamId");
-        String newTeamId = normalizeNullableId(getString(params, "teamId"));
-        boolean changingTeam = hasTeamId && !Objects.equals(newTeamId, normalizeNullableId(target.getTeamId()));
+        // 团队归属沿用去除首尾字符后再次判空的规则。
+        String newTeamId = normalizeNullableText(getTrimmedString(params, "teamId"));
+        boolean changingTeam = hasTeamId && !Objects.equals(newTeamId, normalizeNullableText(target.getTeamId()));
 
         // 权限检查：leader 只能改自己团队的 normal 用户
         if (UserService.PRIVILEGE_LEADER.equals(caller.getPrivilege())) {
@@ -232,7 +232,7 @@ public class UserController {
         if (isInvalidStatus(status)) return ApiResponse.badRequest(INVALID_STATUS_MESSAGE);
 
         // 字段更新
-        String newName = getString(params, "userName");
+        String newName = getTrimmedString(params, "userName");
         if (newName != null && !newName.equals(target.getUserName())) {
             if (newName.length() > MAX_USERNAME_LENGTH) {
                 return ApiResponse.badRequest("用户名不能超过 " + MAX_USERNAME_LENGTH + " 个字符");
@@ -251,7 +251,7 @@ public class UserController {
             setTemporaryPassword(target, newPassword);
         }
 
-        String newPrivilege = getString(params, "privilege");
+        String newPrivilege = getTrimmedString(params, "privilege");
         if (newPrivilege != null && UserService.PRIVILEGE_ADMIN.equals(caller.getPrivilege())) {
             String normalizedPrivilege = normalizePrivilege(newPrivilege);
             if (targetIsBuiltInAdmin && !normalizedPrivilege.equals(target.getPrivilege())) {
@@ -276,7 +276,7 @@ public class UserController {
             target.setTeamId(newTeamId);
         }
 
-        String remark = getString(params, "remark");
+        String remark = getTrimmedString(params, "remark");
         if (params.containsKey("remark")) target.setRemark(remark);
 
         boolean ok = userService.updateUser(target);
@@ -290,14 +290,14 @@ public class UserController {
      * 重置用户密码（管理员）。
      * admin 可重置任意非 admin 用户密码；leader 只能重置本团队 normal 用户密码。
      */
-    @RequestMapping(value = "/users/reset-password", method = RequestMethod.POST)
+    @PostMapping("/users/reset-password")
     public HashMap<String, Object> resetPassword(HttpServletRequest request,
                                                    @RequestBody HashMap<String, Object> params) {
         User caller = permissions.getCurrentUser(request);
         if (caller == null) return ApiResponse.unauthorized("未登录");
         if (params == null) return ApiResponse.badRequest("params不能为空");
 
-        String userId = getString(params, "userId");
+        String userId = getTrimmedString(params, "userId");
         if (userId == null) return ApiResponse.badRequest("userId不能为空");
 
         String newPassword = getRawString(params, "newPassword");
@@ -332,14 +332,14 @@ public class UserController {
 
     // ── 用户删除 ─────────────────────────────────────────────────────────────────
 
-    @RequestMapping(value = "/users/delete", method = RequestMethod.POST)
+    @PostMapping("/users/delete")
     public HashMap<String, Object> deleteUser(HttpServletRequest request,
                                                @RequestBody HashMap<String, Object> params) {
         User caller = permissions.getCurrentUser(request);
         if (caller == null) return ApiResponse.unauthorized("未登录");
         if (params == null) return ApiResponse.badRequest("params不能为空");
 
-        String userId = getString(params, "id");
+        String userId = getTrimmedString(params, "id");
         if (userId == null) return ApiResponse.badRequest("id不能为空");
 
         User target = userService.getUserById(userId);
@@ -369,14 +369,17 @@ public class UserController {
         return users.stream().filter(Objects::nonNull).map(UserViews::profile).toList();
     }
 
-    private String getString(HashMap<String, Object> params, String key) {
-        String value = getRawString(params, key);
-        return value == null || value.isBlank() ? null : value.trim();
+    private static String getTrimmedString(Map<String, Object> params, String key) {
+        return normalizeNullableText(getRawString(params, key));
     }
 
-    private String getRawString(HashMap<String, Object> params, String key) {
-        Object val = params.get(key);
-        return val == null ? null : val.toString();
+    private static String getRawString(Map<String, Object> params, String key) {
+        Object value = params.get(key);
+        return value == null ? null : value.toString();
+    }
+
+    private static String normalizeNullableText(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private boolean exceeds(String value, int maxLength) {
@@ -385,11 +388,6 @@ public class UserController {
 
     private static boolean isInvalidStatus(Object status) {
         return status != null && (!(status instanceof Integer value) || !isValidStatus(value));
-    }
-
-    private String normalizeNullableId(String value) {
-        if (value == null || value.isBlank()) return null;
-        return value.trim();
     }
 
     private boolean sameTeam(User caller, User target) {
