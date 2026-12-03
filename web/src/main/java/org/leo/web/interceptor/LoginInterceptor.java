@@ -5,10 +5,10 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.leo.core.entity.User;
 import org.leo.core.security.AccessPolicy;
-import org.leo.web.security.PermissionService;
-import org.leo.web.security.AdminOnlyEndpoint;
-import org.leo.web.security.RoleAwareAdminEndpoint;
 import org.leo.core.util.ApiResponse;
+import org.leo.web.security.AdminOnlyEndpoint;
+import org.leo.web.security.PermissionService;
+import org.leo.web.security.RoleAwareAdminEndpoint;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -16,6 +16,7 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.io.IOException;
+import java.lang.annotation.Annotation;
 import java.util.Map;
 
 /** 登录与权限拦截器；适用路径和公开入口由 WebConfig 统一维护。 */
@@ -58,15 +59,16 @@ public class LoginInterceptor implements HandlerInterceptor {
     }
 
     private static boolean requiresAdmin(HandlerMethod handler, String requestPath) {
-        Class<?> controller = handler.getBeanType();
         // 显式管理员限制优先于控制器自行处理角色的声明。
-        if (handler.hasMethodAnnotation(AdminOnlyEndpoint.class)
-                || controller.isAnnotationPresent(AdminOnlyEndpoint.class)) {
+        if (hasEndpointAnnotation(handler, AdminOnlyEndpoint.class)) {
             return true;
         }
         return requestPath.startsWith("/platform/admin/")
-                && !handler.hasMethodAnnotation(RoleAwareAdminEndpoint.class)
-                && !controller.isAnnotationPresent(RoleAwareAdminEndpoint.class);
+                && !hasEndpointAnnotation(handler, RoleAwareAdminEndpoint.class);
+    }
+
+    private static boolean hasEndpointAnnotation(HandlerMethod handler, Class<? extends Annotation> annotation) {
+        return handler.hasMethodAnnotation(annotation) || handler.getBeanType().isAnnotationPresent(annotation);
     }
 
     private boolean isPasswordChangePath(String requestPath) {

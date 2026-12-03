@@ -5,6 +5,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.leo.core.entity.User;
 import org.leo.web.security.RoleAwareAdminEndpoint;
 import org.leo.web.security.PermissionService;
@@ -21,7 +23,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -60,23 +61,25 @@ class LoginInterceptorTest {
         assertError(response, 403, Map.of("code", 403, "msg", "管理员权限不足"));
     }
 
-    @Test
-    void allowsExplicitRoleAwareAdminControllerToApplyItsOwnPolicy() throws Exception {
+    @ParameterizedTest
+    @ValueSource(classes = {RoleAwareHandler.class, RoleAwareMethodHandler.class})
+    void allowsAnExplicitRoleAwareEndpointToApplyItsOwnPolicy(Class<?> handlerType) throws Exception {
         User user = normalUser();
 
         assertTrue(interceptor.preHandle(
                 requestFor(user, "/platform/admin/users"),
                 mock(HttpServletResponse.class),
-                handlerFor(RoleAwareHandler.class)));
+                handlerFor(handlerType)));
     }
 
-    @Test
-    void explicitAdminOnlyMethodStillRequiresAdminInsideARoleAwareController() throws Exception {
-        HttpServletResponse response = responseWithWriter();
+    @ParameterizedTest
+    @ValueSource(classes = {RoleAwareHandlerWithAdminOnlyMethod.class, AdminOnlyHandlerWithRoleAwareMethod.class})
+    void explicitAdminRestrictionTakesPrecedenceAcrossAnnotationLevels(Class<?> handlerType) throws Exception {
+        var response = new MockHttpServletResponse();
 
         assertFalse(interceptor.preHandle(requestFor(normalUser(), "/platform/admin/fixture"), response,
-                handlerFor(RoleAwareHandlerWithAdminOnlyMethod.class)));
-        verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+                handlerFor(handlerType)));
+        assertError(response, 403, Map.of("code", 403, "msg", "管理员权限不足"));
     }
 
     @Test
@@ -189,6 +192,12 @@ class LoginInterceptorTest {
         }
     }
 
+    private static class RoleAwareMethodHandler {
+        @RoleAwareAdminEndpoint
+        public void handle() {
+        }
+    }
+
     @AdminOnlyEndpoint
     private static class AdminOnlyHandler {
         public void handle() {
@@ -198,6 +207,13 @@ class LoginInterceptorTest {
     @RoleAwareAdminEndpoint
     private static class RoleAwareHandlerWithAdminOnlyMethod {
         @AdminOnlyEndpoint
+        public void handle() {
+        }
+    }
+
+    @AdminOnlyEndpoint
+    private static class AdminOnlyHandlerWithRoleAwareMethod {
+        @RoleAwareAdminEndpoint
         public void handle() {
         }
     }
