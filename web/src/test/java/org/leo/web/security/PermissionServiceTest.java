@@ -207,7 +207,8 @@ class PermissionServiceTest {
         service.requireLogin(request);
         request.getSession(false).setAttribute("user", activeUser("user-1"));
 
-        assertSame(replacement, service.requireLogin(request));
+        assertSame(service, PermissionService.forVerifiedRequest(request));
+        assertSame(replacement, request.getSession(false).getAttribute("user"));
         verify(users, times(2)).getUserById("user-1");
     }
 
@@ -239,7 +240,10 @@ class PermissionServiceTest {
         replacement.setAttribute("user", fresh);
         request.setSession(replacement);
 
+        assertNull(PermissionService.forVerifiedRequest(request));
+        verify(users).getUserById("user-1");
         assertSame(fresh, service.requireLogin(request));
+        assertSame(service, PermissionService.forVerifiedRequest(request));
         verify(users, times(2)).getUserById("user-1");
     }
 

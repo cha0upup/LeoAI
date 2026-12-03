@@ -10,8 +10,8 @@ import org.leo.service.agentnode.AgentService;
 import org.leo.service.security.AgentAccessService;
 import org.leo.service.user.UserService;
 import org.leo.web.exception.ApiException;
-import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 
@@ -24,7 +24,16 @@ public class PermissionService {
     private static final String SESSION_ATTR_USER = "user";
     private static final String REQUEST_ATTR_VERIFIED_USER = PermissionService.class.getName() + ".verifiedUser";
 
-    private record VerifiedUser(HttpSession session, User user, String userId, PermissionService verifier) {}
+    private record VerifiedUser(HttpSession session, User user, String userId, PermissionService verifier) {
+        boolean hasIdentity(User current) {
+            return current != null && Objects.equals(userId, current.getUserId());
+        }
+
+        boolean canReuse(PermissionService service, HttpSession currentSession, User currentUser) {
+            return verifier == service && session == currentSession && user == currentUser
+                    && hasIdentity(currentUser) && isEnabled(currentUser);
+        }
+    }
 
     private final AgentAccessService agentAccess;
     private final AgentService agentService;
@@ -51,16 +60,11 @@ public class PermissionService {
         if (!(cached instanceof User user) || user.getUserId() == null) return null;
         // 只复用当前请求已校验的对象；Session 替换、登出或身份变更后重新查库。
         Object verified = request.getAttribute(REQUEST_ATTR_VERIFIED_USER);
-        if (verified instanceof VerifiedUser snapshot
-                && snapshot.verifier() == this
-                && snapshot.session() == session && snapshot.user() == user
-                && Objects.equals(snapshot.userId(), user.getUserId())
-                && Integer.valueOf(1).equals(user.getStatus())) {
+        if (verified instanceof VerifiedUser snapshot && snapshot.canReuse(this, session, user)) {
             return user;
         }
         User fresh = userService.getUserById(user.getUserId());
-        if (fresh == null || !Integer.valueOf(1).equals(fresh.getStatus())
-                || !Objects.equals(user.getPassword(), fresh.getPassword())) {
+        if (!isEnabled(fresh) || !Objects.equals(user.getPassword(), fresh.getPassword())) {
             request.removeAttribute(REQUEST_ATTR_VERIFIED_USER);
             session.invalidate();
             return null;
@@ -70,24 +74,24 @@ public class PermissionService {
         return fresh;
     }
 
-    /** Only a successfully verified request may resolve the static controller facade. */
+    private static boolean isEnabled(User user) {
+        return user != null && Integer.valueOf(1).equals(user.getStatus());
+    }
+
+    /** 控制器门面只接受当前请求中已经校验过的登录身份。 */
     public static PermissionService forVerifiedRequest(HttpServletRequest request) {
         if (request == null) return null;
         HttpSession session = request.getSession(false);
         Object verified = request.getAttribute(REQUEST_ATTR_VERIFIED_USER);
-        if (session != null && verified instanceof VerifiedUser snapshot
-                && snapshot.session() == session
-                && session.getAttribute(SESSION_ATTR_USER) instanceof User current
-                && Objects.equals(snapshot.userId(), current.getUserId())) {
-            // Parallel requests refresh the same login with separate User instances.
-            // Reverify a replaced instance instead of reporting a spurious 401;
-            // getCurrentUser still checks account status and the stored credential.
-            User user = snapshot.verifier().getCurrentUser(request);
-            if (user != null && Objects.equals(snapshot.userId(), user.getUserId())) {
-                return snapshot.verifier();
-            }
+        if (session == null || !(verified instanceof VerifiedUser snapshot)
+                || snapshot.session() != session
+                || !(session.getAttribute(SESSION_ATTR_USER) instanceof User current)
+                || !snapshot.hasIdentity(current)) {
+            return null;
         }
-        return null;
+        // 并发请求可能为同一会话刷新用户对象，仍需重新核对账号状态与凭据。
+        PermissionService verifier = snapshot.verifier();
+        return snapshot.hasIdentity(verifier.getCurrentUser(request)) ? verifier : null;
     }
 
     public User requireLogin(HttpServletRequest request) {
