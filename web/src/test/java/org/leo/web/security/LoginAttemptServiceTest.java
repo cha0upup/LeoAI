@@ -57,6 +57,20 @@ class LoginAttemptServiceTest {
     }
 
     @Test
+    void startsANewAttemptCountWithoutAnInterveningLockCheck() {
+        AtomicLong now = new AtomicLong(1_000L);
+        LoginAttemptService service = new LoginAttemptService(config("2", "60"), now::get);
+        service.recordFailure("admin", "127.0.0.1");
+        service.recordFailure("admin", "127.0.0.1");
+
+        now.addAndGet(60_000L);
+        service.recordFailure("admin", "127.0.0.1");
+        assertEquals(0L, service.retryAfterSeconds("admin", "127.0.0.1"));
+        service.recordFailure("admin", "127.0.0.1");
+        assertEquals(60L, service.retryAfterSeconds("admin", "127.0.0.1"));
+    }
+
+    @Test
     void malformedConfigurationStillThrottlesLoginFailures() {
         LoginAttemptService service = new LoginAttemptService(config("bad", "bad"), () -> 1_000L);
         for (int index = 0; index < 4; index++) service.recordFailure("admin", "127.0.0.1");
