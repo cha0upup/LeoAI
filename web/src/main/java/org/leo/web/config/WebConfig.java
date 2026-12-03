@@ -17,11 +17,13 @@ import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
+    private static final List<String> API_PATHS = List.of("/platform/**", "/agent-node/**");
+
     private final LoginInterceptor loginInterceptor;
     private final BootstrapReadinessInterceptor readinessInterceptor;
     private final String[] allowedOrigins;
@@ -46,23 +48,27 @@ public class WebConfig implements WebMvcConfigurer {
     }
 
     static String[] parseAllowedOrigins(String configured) {
-        String[] origins = Arrays.stream(configured == null ? new String[0] : configured.split(","))
-                .map(String::trim)
-                .filter(value -> !value.isEmpty())
-                .distinct()
-                .toArray(String[]::new);
-        if (Arrays.asList(origins).contains("*")) {
-            throw new IllegalArgumentException("leo.web.cors.allowed-origins 禁止在携带凭据时使用通配符");
+        if (configured == null) return new String[0];
+
+        var origins = new LinkedHashSet<String>();
+        for (String entry : configured.split(",")) {
+            String origin = entry.trim();
+            if (origin.isEmpty()) continue;
+            if ("*".equals(origin)) {
+                throw new IllegalArgumentException("leo.web.cors.allowed-origins 禁止在携带凭据时使用通配符");
+            }
+            origins.add(origin);
         }
-        return origins;
+        return origins.toArray(String[]::new);
     }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
+        // 公开登录和初始化入口也需要等待应用就绪，只对登录检查设例外。
         registry.addInterceptor(readinessInterceptor)
-                .addPathPatterns("/platform/**", "/agent-node/**");
+                .addPathPatterns(API_PATHS);
         registry.addInterceptor(loginInterceptor)
-                .addPathPatterns("/platform/**", "/agent-node/**")
+                .addPathPatterns(API_PATHS)
                 .excludePathPatterns(
                         "/platform/user/login",
                         "/platform/user/status",

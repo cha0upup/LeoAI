@@ -3,6 +3,7 @@ package org.leo.web.config;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.leo.ai.agent.AiAgentFactory;
 import org.leo.ai.agent.PlatformAiAgent;
@@ -38,14 +39,17 @@ class WebConfigTest {
     }
 
     @Test
-    void onlyTheExactLoginStatusAndSetupPathsArePublic() {
+    void checksReadinessBeforeLoginAndExcludesOnlyTheExactPublicPathsFromLogin() {
         var registry = new Registry();
-        new WebConfig(mock(LoginInterceptor.class), mock(BootstrapReadinessInterceptor.class),
-                "http://localhost:3000").addInterceptors(registry);
+        var loginInterceptor = mock(LoginInterceptor.class);
+        var readinessInterceptor = mock(BootstrapReadinessInterceptor.class);
+        new WebConfig(loginInterceptor, readinessInterceptor, "http://localhost:3000").addInterceptors(registry);
         var readiness = (MappedInterceptor) registry.interceptors().get(0);
+        assertSame(readinessInterceptor, readiness.getInterceptor());
         assertArrayEquals(new String[]{"/platform/**", "/agent-node/**"}, readiness.getIncludePathPatterns());
-        org.junit.jupiter.api.Assertions.assertNull(readiness.getExcludePathPatterns());
+        assertNull(readiness.getExcludePathPatterns());
         var interceptor = (MappedInterceptor) registry.interceptors().get(1);
+        assertSame(loginInterceptor, interceptor.getInterceptor());
         assertArrayEquals(new String[]{"/platform/**", "/agent-node/**"}, interceptor.getIncludePathPatterns());
         assertArrayEquals(new String[]{"/platform/user/login", "/platform/user/status", "/platform/setup"},
                 interceptor.getExcludePathPatterns());
@@ -56,13 +60,21 @@ class WebConfigTest {
         assertArrayEquals(
                 new String[]{"http://localhost:3000", "https://console.example.com"},
                 WebConfig.parseAllowedOrigins(
-                        " http://localhost:3000,https://console.example.com,http://localhost:3000 "));
+                        " http://localhost:3000, ,https://console.example.com,http://localhost:3000 ,"));
     }
 
-    @Test
-    void rejectsCredentialedWildcardOrigin() {
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"  ", " , , "})
+    void blankConfigurationAllowsNoCrossOriginClients(String configured) {
+        assertArrayEquals(new String[0], WebConfig.parseAllowedOrigins(configured));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"*", "http://localhost:3000, * ,https://console.example.com"})
+    void rejectsCredentialedWildcardOrigin(String configured) {
         assertThrows(IllegalArgumentException.class,
-                () -> WebConfig.parseAllowedOrigins("*"));
+                () -> WebConfig.parseAllowedOrigins(configured));
     }
 
     @Test
