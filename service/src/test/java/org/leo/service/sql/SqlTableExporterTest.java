@@ -1,17 +1,25 @@
 package org.leo.service.sql;
 
+import org.apache.poi.ss.SpreadsheetVersion;
+import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.leo.core.agent.capability.SqlCapable;
 
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -59,6 +67,32 @@ class SqlTableExporterTest {
         assertTrue(progress.updates.isEmpty());
     }
 
+    @Test void preservesTextPrecisionFormulaLikeValuesAndWhitespace() throws Exception {
+        var rows = List.of(Map.of("value", " \t中文\r\n😀 <>& \"  "), Map.of("value", 9007199254740993L),
+                Map.of("value", "000123"), Map.of("value", "=1+1"), Map.of("value", "a\0b"));
+        when(sql.queryTable(any(), anyMap(), any(), anyInt(), anyInt(), anyList(), anyList(), anyList(), anyBoolean(), isNull()))
+                .thenReturn(Map.of("rows", rows));
+        assertEquals(5, exporter.writeWorkbook(output, node, Map.of(), table, List.of(Map.of("name", "value")), progress));
+        try (var workbook = readWorkbook()) {
+            var sheet = workbook.getSheetAt(0);
+            var expected = List.of(" \t中文\r\n😀 <>& \"  ", "9007199254740993", "000123", "=1+1", "a?b");
+            for (int i = 0; i < expected.size(); i++) {
+                var cell = sheet.getRow(i + 1).getCell(0);
+                assertEquals(CellType.STRING, cell.getCellType());
+                assertEquals(expected.get(i), cell.getStringCellValue());
+            }
+        }
+    }
+
+    @Test void rejectsOverlongCellTextWithoutPublishingOutput() throws Exception {
+        var oversizedText = "x".repeat(SpreadsheetVersion.EXCEL2007.getMaxTextLength() + 1);
+        when(sql.queryTable(any(), anyMap(), any(), anyInt(), anyInt(), anyList(), anyList(), anyList(), anyBoolean(), isNull()))
+                .thenReturn(Map.of("rows", List.of(Map.of("value", oversizedText))));
+        assertThrows(IllegalArgumentException.class,
+                () -> exporter.writeWorkbook(output, node, Map.of(), table, List.of(Map.of("name", "value")), progress));
+        assertEquals(0, output.size());
+    }
+
     @Test void streamsFullPagesAndRequestsTheTotalOnlyOnTheFirstPage() throws Exception {
         when(sql.queryTable(any(), anyMap(), any(), anyInt(), anyInt(), anyList(), anyList(), anyList(), anyBoolean(), isNull()))
                 .thenAnswer(call -> call.<Integer>getArgument(3) == 1
@@ -86,6 +120,56 @@ class SqlTableExporterTest {
         }
     }
 
+    @Test void startsAnotherSheetAtTheExcelRowLimitAndRepeatsTheHeader(@TempDir Path tempDir) throws Exception {
+        int maxRows = SpreadsheetVersion.EXCEL2007.getMaxRows();
+        var fullPage = Collections.nCopies(1000, Map.of("id", "row"));
+        when(sql.queryTable(any(), anyMap(), any(), anyInt(), anyInt(), anyList(), anyList(), anyList(), anyBoolean(), isNull()))
+                .thenAnswer(call -> {
+                    int page = call.getArgument(3);
+                    if (page <= maxRows / 1000) return Map.of("rows", fullPage);
+                    var lastPage = new ArrayList<>(Collections.nCopies(maxRows % 1000 - 1, Map.of("id", "row")));
+                    lastPage.add(Map.of("id", "next sheet"));
+                    return Map.of("rows", lastPage);
+                });
+        Path file = tempDir.resolve("large.xlsx");
+        try (var stream = Files.newOutputStream(file)) {
+            assertEquals(maxRows, exporter.writeWorkbook(stream, node, Map.of(), table,
+                    List.of(Map.of("name", "id")), progress));
+        }
+        try (var zip = new ZipFile(file.toFile())) {
+            var xmlFactory = XMLInputFactory.newFactory();
+            try (var first = zip.getInputStream(zip.getEntry("xl/worksheets/sheet1.xml"))) {
+                // 逐行读取边界测试的文件，避免在测试中把百万行工作表全部加载到内存。
+                var reader = xmlFactory.createXMLStreamReader(first);
+                try {
+                    int lastRow = 0;
+                    while (reader.hasNext()) {
+                        if (reader.next() == XMLStreamConstants.START_ELEMENT && reader.getLocalName().equals("row")) {
+                            lastRow = Integer.parseInt(reader.getAttributeValue(null, "r"));
+                        }
+                    }
+                    assertEquals(maxRows, lastRow);
+                } finally {
+                    reader.close();
+                }
+            }
+            try (var second = zip.getInputStream(zip.getEntry("xl/worksheets/sheet2.xml"))) {
+                var reader = xmlFactory.createXMLStreamReader(second);
+                try {
+                    var cells = new ArrayList<String>();
+                    while (reader.hasNext()) {
+                        if (reader.next() == XMLStreamConstants.START_ELEMENT && reader.getLocalName().equals("t")) {
+                            cells.add(reader.getElementText());
+                        }
+                    }
+                    assertEquals(List.of("id", "next sheet"), cells);
+                } finally {
+                    reader.close();
+                }
+            }
+        }
+    }
+
     @Test void observesPauseBeforeQueryingOrRequestingTheNextPage() throws Exception {
         progress.stopped = true;
         assertEquals(0, exporter.writeWorkbook(output, node, Map.of(), table, List.of(), progress));
@@ -98,13 +182,15 @@ class SqlTableExporterTest {
         verify(sql, times(1)).queryTable(any(), anyMap(), any(), anyInt(), anyInt(), anyList(), anyList(), anyList(), anyBoolean(), isNull());
     }
 
-    @Test void propagatesQueryFailuresWithoutInventingCompletion() throws Exception {
+    @Test void propagatesQueryFailuresWithoutPublishingAlreadyWrittenRows() throws Exception {
         var failure = new IllegalStateException("fixture query failed");
         when(sql.queryTable(any(), anyMap(), any(), anyInt(), anyInt(), anyList(), anyList(), anyList(), anyBoolean(), isNull()))
+                .thenReturn(Map.of("rows", Collections.nCopies(1000, Map.of("id", 1))))
                 .thenThrow(failure);
         assertSame(failure, assertThrows(IllegalStateException.class,
-                () -> exporter.writeWorkbook(output, node, Map.of(), table, List.of(), progress)));
+                () -> exporter.writeWorkbook(output, node, Map.of(), table, List.of(Map.of("name", "id")), progress)));
         assertTrue(progress.updates.isEmpty());
+        assertEquals(0, output.size());
     }
 
     private Workbook readWorkbook() throws Exception {

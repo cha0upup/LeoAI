@@ -1,23 +1,28 @@
 package org.leo.service.sql;
 
-import org.apache.poi.ss.SpreadsheetVersion;
-import org.apache.poi.ss.usermodel.Row;
-import org.apache.poi.xssf.streaming.SXSSFSheet;
-import org.apache.poi.xssf.streaming.SXSSFWorkbook;
+import org.dhatim.fastexcel.Workbook;
+import org.dhatim.fastexcel.Worksheet;
 import org.leo.core.agent.capability.SqlCapable;
 import org.springframework.stereotype.Service;
 
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
-/** Writes paged table data to a workbook without owning task or file state. */
+/** 将分页结果写入工作簿，不管理导出任务的状态。 */
 @Service
 public final class SqlTableExporter {
     private static final int PAGE_SIZE = 1000;
+    private static final int ROW_WINDOW_SIZE = 100;
+    private static final int MAX_CELL_TEXT_LENGTH = 32_767;
+    private static final Pattern INVALID_XML_TEXT = Pattern.compile("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uFFFE\\uFFFF]");
     private final AgentNodeSqlService sql;
 
     public SqlTableExporter(AgentNodeSqlService sql) {
@@ -32,29 +37,18 @@ public final class SqlTableExporter {
     public long writeWorkbook(OutputStream output, SqlCapable node, Map<String, Object> connection,
                               SqlObjectRef table, List<Map<String, Object>> columns, Progress progress) throws Exception {
         if (progress.stopped()) return 0L;
-        try (SXSSFWorkbook workbook = new SXSSFWorkbook(100)) {
-            workbook.setCompressTempFiles(true);
+        // 写入库会在关闭时生成完整工作簿。先写临时文件，暂停或失败时不发布半成品。
+        Path temporary = Files.createTempFile("leo-xlsx-", ".tmp");
+        try {
             long total;
-            try {
+            try (OutputStream staged = new BufferedOutputStream(Files.newOutputStream(temporary));
+                 Workbook workbook = new Workbook(staged, "LeoAI", null)) {
                 total = writeRows(node, connection, table, columns, progress, new WorkbookRows(workbook));
-            } catch (Exception failure) {
-                try {
-                    flushPendingSheets(workbook);
-                } catch (IOException flushError) {
-                    failure.addSuppressed(flushError);
-                }
-                throw failure;
             }
-            if (progress.stopped()) flushPendingSheets(workbook);
-            else workbook.write(output);
+            if (!progress.stopped()) Files.copy(temporary, output);
             return total;
-        }
-    }
-
-    private static void flushPendingSheets(SXSSFWorkbook workbook) throws IOException {
-        // When discarding an unfinished workbook, flush before close releases the sheet writers.
-        for (int index = 0; index < workbook.getNumberOfSheets(); index++) {
-            workbook.getSheetAt(index).flushRows();
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 
@@ -99,53 +93,65 @@ public final class SqlTableExporter {
     }
 
     private static final class WorkbookRows {
-        private final SXSSFWorkbook workbook;
-        private SXSSFSheet sheet;
+        private final Workbook workbook;
+        private Worksheet sheet;
         private List<String> header = List.of();
         private int sheetNumber;
         private int nextRow;
 
-        private WorkbookRows(SXSSFWorkbook workbook) {
+        private WorkbookRows(Workbook workbook) {
             this.workbook = workbook;
             addSheet();
         }
 
-        private void writeHeader(List<String> columns) {
+        private void writeHeader(List<String> columns) throws IOException {
             header = List.copyOf(columns);
             appendHeader();
         }
 
-        private void writeDataRow(List<String> columns, Map<String, Object> values) {
-            if (nextRow == SpreadsheetVersion.EXCEL2007.getMaxRows()) {
+        private void writeDataRow(List<String> columns, Map<String, Object> values) throws IOException {
+            if (nextRow == Worksheet.MAX_ROWS) {
+                sheet.finish();
                 addSheet();
                 appendHeader();
             }
-            Row row = createRow(columns.size());
+            int row = createRow(columns.size());
             for (int column = 0; column < columns.size(); column++) {
                 Object value = values.get(columns.get(column));
-                // 保留数据库文本的精度，且不将源数据解释为公式。
-                row.createCell(column).setCellValue(value == null ? "" : String.valueOf(value));
+                writeText(row, column, value == null ? "" : String.valueOf(value));
             }
         }
 
         private void addSheet() {
             sheetNumber++;
-            sheet = workbook.createSheet(sheetNumber == 1 ? "数据" : "数据 " + sheetNumber);
+            sheet = workbook.newWorksheet(sheetNumber == 1 ? "数据" : "数据 " + sheetNumber);
             nextRow = 0;
         }
 
-        private void appendHeader() {
-            Row row = createRow(header.size());
+        private void appendHeader() throws IOException {
+            int row = createRow(header.size());
             for (int column = 0; column < header.size(); column++) {
-                row.createCell(column).setCellValue(header.get(column));
+                writeText(row, column, header.get(column));
             }
         }
 
-        private Row createRow(int columnCount) {
-            if (columnCount > SpreadsheetVersion.EXCEL2007.getMaxColumns()) {
+        private int createRow(int columnCount) throws IOException {
+            if (columnCount > Worksheet.MAX_COLS) {
                 throw new IllegalArgumentException("导出列数超过 XLSX 工作表上限");
             }
-            return sheet.createRow(nextRow++);
+            if (nextRow != 0 && nextRow % ROW_WINDOW_SIZE == 0) sheet.flush();
+            int row = nextRow++;
+            if (columnCount == 0) sheet.inlineString(row, 0, (String) null);
+            return row;
+        }
+
+        private void writeText(int row, int column, String text) {
+            if (text.length() > MAX_CELL_TEXT_LENGTH) {
+                throw new IllegalArgumentException("The maximum length of cell contents (text) is "
+                        + MAX_CELL_TEXT_LENGTH + " characters");
+            }
+            // 沿用旧导出的非法字符替换规则；内联文本保留精度，且不会被解释成公式。
+            sheet.inlineString(row, column, INVALID_XML_TEXT.matcher(text).replaceAll("?"));
         }
     }
 
