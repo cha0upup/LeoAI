@@ -8,6 +8,7 @@ import org.leo.core.entity.Team;
 import org.leo.dao.mapper.TeamMapper;
 import org.leo.service.user.UserService;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -41,6 +42,48 @@ class TeamServiceTest {
         assertTrue(teams.existsTeamById(" Team-A "));
         assertSame(team, teams.getTeamByName(" Research Team "));
         assertEquals(List.of(team), teams.getTeamsByLeader(" Leader-A "));
+    }
+
+    @Test
+    void missingTeamListsAreIndependentAndRealResultsAreReturnedAsIs() {
+        when(mapper.findTeamsByLeaderId("Leader-A")).thenReturn(null);
+        when(mapper.getAllTeams()).thenReturn(null);
+        Team team = new Team();
+
+        List<Team> all = teams.getAllTeams();
+        List<Team> byLeader = teams.getTeamsByLeader("Leader-A");
+        assertTrue(all.isEmpty());
+        assertTrue(byLeader.isEmpty());
+        all.add(team);
+        byLeader.add(team);
+        assertTrue(teams.getAllTeams().isEmpty());
+        assertTrue(teams.getTeamsByLeader("Leader-A").isEmpty());
+
+        var stored = List.of(team);
+        when(mapper.getAllTeams()).thenReturn(stored);
+        when(mapper.findTeamsByLeaderId("Leader-A")).thenReturn(stored);
+        assertSame(stored, teams.getAllTeams());
+        assertSame(stored, teams.getTeamsByLeader("Leader-A"));
+    }
+
+    @Test
+    void writesTheSameLocalTimestampFormatWhenAddingOrUpdatingTeams() {
+        Team team = new Team();
+        team.setTeamId("Team-A");
+        when(mapper.findTeamById("Team-A")).thenReturn(team);
+        String timestamp = "2026-10-16 01:02:03";
+        when(mapper.insertTeam(team, timestamp)).thenReturn(true);
+        when(mapper.updateTeamById(team, timestamp)).thenReturn(true);
+        var localTime = LocalDateTime.of(2026, 10, 16, 1, 2, 3);
+
+        try (var clock = mockStatic(LocalDateTime.class, CALLS_REAL_METHODS)) {
+            clock.when(LocalDateTime::now).thenReturn(localTime);
+            assertTrue(teams.addTeam(team));
+            assertSame(team, teams.updateTeam(team));
+        }
+
+        verify(mapper).insertTeam(team, timestamp);
+        verify(mapper).updateTeamById(team, timestamp);
     }
 
     @Test

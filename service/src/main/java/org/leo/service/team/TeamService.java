@@ -53,8 +53,7 @@ public class TeamService {
     }
 
     public List<Team> getAllTeams() {
-        List<Team> teams = teamMapper.getAllTeams();
-        return teams != null ? teams : new ArrayList<>();
+        return teamsOrEmpty(teamMapper.getAllTeams());
     }
 
     public Team getTeamById(String teamId) {
@@ -74,8 +73,7 @@ public class TeamService {
 
     public List<Team> getTeamsByLeader(String leaderId) {
         String id = nullableText(leaderId);
-        List<Team> teams = id == null ? null : teamMapper.findTeamsByLeaderId(id);
-        return teams != null ? teams : new ArrayList<>();
+        return teamsOrEmpty(id == null ? null : teamMapper.findTeamsByLeaderId(id));
     }
 
     // ── 写操作 ───────────────────────────────────────────────────────────────────
@@ -111,8 +109,7 @@ public class TeamService {
     /** 初始化内置团队时由调用方负责事务和队长关系。 */
     public boolean addTeam(Team team) {
         if (team == null) throw new IllegalArgumentException("team不能为空");
-        String now = DATE_FORMAT.format(LocalDateTime.now());
-        return teamMapper.insertTeam(team, now);
+        return teamMapper.insertTeam(team, now());
     }
 
     @Transactional
@@ -132,8 +129,7 @@ public class TeamService {
         if (patch.getDescription() != null) team.setDescription(nullableText(patch.getDescription()));
         if (patch.getStatus() != null) team.setStatus(patch.getStatus());
         if (patch.getRemark() != null) team.setRemark(nullableText(patch.getRemark()));
-        String now = DATE_FORMAT.format(LocalDateTime.now());
-        if (!teamMapper.updateTeamById(team, now)) throw failure(PERSISTENCE, "更新团队失败");
+        if (!teamMapper.updateTeamById(team, now())) throw failure(PERSISTENCE, "更新团队失败");
         return team;
     }
 
@@ -189,6 +185,15 @@ public class TeamService {
 
     private void requireAvailableTeamName(String name, String excludedTeamId) {
         if (teamMapper.existsTeamByName(name, excludedTeamId)) throw failure(VALIDATION, "团队名已存在");
+    }
+
+    private static List<Team> teamsOrEmpty(List<Team> teams) {
+        // 无结果时仍返回独立的可变列表，匹配已有调用约定。
+        return teams != null ? teams : new ArrayList<>();
+    }
+
+    private static String now() {
+        return LocalDateTime.now().format(DATE_FORMAT);
     }
 
     private static void requireMaxLength(String value, int maxLength, String field) {
