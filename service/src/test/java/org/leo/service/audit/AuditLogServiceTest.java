@@ -72,7 +72,8 @@ class AuditLogServiceTest {
     @Test
     void omittedDaysKeepsAllOperationHistoryAndAFilledSevenDayTrend() {
         when(mapper.countAuditLogsByDay("2025-12-27 00:00:00", "2026-01-03 00:00:00"))
-                .thenReturn(List.of(new DailyCount("2026-01-02", 3L)));
+                .thenReturn(List.of(new DailyCount("2026-01-02", 3L), new DailyCount(null, 9L),
+                        new DailyCount("2025-12-31", 1L)));
         var today = LocalDate.of(2026, 1, 2);
         List<AuditTrendDay> trend;
         try (var clock = mockStatic(LocalDate.class, CALLS_REAL_METHODS)) {
@@ -84,7 +85,25 @@ class AuditLogServiceTest {
         verify(mapper).countAuditLogsByOperationType(null, null);
         assertEquals(7, trend.size());
         assertEquals(new AuditTrendDay("12-27", "2025-12-27", 0), trend.get(0));
+        assertEquals(new AuditTrendDay("12-31", "2025-12-31", 1), trend.get(4));
         assertEquals(new AuditTrendDay("01-02", "2026-01-02", 3), trend.get(6));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void returnsNoOperationsButKeepsZeroTrendDaysWhenStorageHasNoStatistics(boolean missingRows) {
+        when(mapper.countAuditLogsByOperationType(null, null)).thenReturn(missingRows ? null : List.of());
+        when(mapper.countAuditLogsByDay("2025-12-31 00:00:00", "2026-01-02 00:00:00"))
+                .thenReturn(missingRows ? null : List.of());
+        var today = LocalDate.of(2026, 1, 1);
+
+        try (var clock = mockStatic(LocalDate.class, CALLS_REAL_METHODS)) {
+            clock.when(LocalDate::now).thenReturn(today);
+            assertEquals(List.of(), logs.getOperationStatistics(null));
+            assertEquals(List.of(
+                    new AuditTrendDay("12-31", "2025-12-31", 0),
+                    new AuditTrendDay("01-01", "2026-01-01", 0)), logs.getTrendStatistics(2));
+        }
     }
 
     @ParameterizedTest

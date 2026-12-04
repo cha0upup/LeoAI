@@ -142,27 +142,29 @@ public class AuditLogService {
             StatisticsWindow window = statisticsWindow(days);
             rows = auditLogMapper.countAuditLogsByOperationType(window.startTime(), window.endExclusiveTime());
         }
-        return rows != null ? rows : List.of();
+        return statisticsRowsOrEmpty(rows);
     }
 
     public List<AuditTrendDay> getTrendStatistics(Integer days) {
         StatisticsWindow window = statisticsWindow(days);
-        List<DailyCount> rows = auditLogMapper.countAuditLogsByDay(window.startTime(), window.endExclusiveTime());
+        List<DailyCount> rows = statisticsRowsOrEmpty(
+                auditLogMapper.countAuditLogsByDay(window.startTime(), window.endExclusiveTime()));
         Map<String, Integer> countsByDay = new HashMap<>();
-        if (rows != null) {
-            for (DailyCount row : rows) {
-                if (row.day() != null) {
-                    countsByDay.put(row.day(), (int) row.count());
-                }
-            }
+        for (DailyCount row : rows) {
+            if (row.day() != null) countsByDay.put(row.day(), (int) row.count());
         }
 
+        // 即使没有统计记录，也补齐查询窗口内的日期，避免趋势图漏掉零操作日。
         List<AuditTrendDay> trend = new ArrayList<>();
         for (LocalDate day = window.startInclusive(); day.isBefore(window.endExclusive()); day = day.plusDays(1)) {
             String dayKey = DAY_KEY_FORMAT.format(day);
             trend.add(new AuditTrendDay(DAY_LABEL_FORMAT.format(day), dayKey, countsByDay.getOrDefault(dayKey, 0)));
         }
         return trend;
+    }
+
+    private static <T> List<T> statisticsRowsOrEmpty(List<T> rows) {
+        return rows != null ? rows : List.of();
     }
 
     /** 短日期用于展示，完整日期用于跨年时区分数据点。 */
