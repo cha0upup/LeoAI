@@ -14,7 +14,7 @@
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.13-brightgreen)](https://spring.io/projects/spring-boot)
 [![LangChain4j](https://img.shields.io/badge/LangChain4j-1.23.0-purple)](https://github.com/langchain4j/langchain4j)
 
-LeoAI is a post-exploitation management platform designed for red team operators and security research workflows. v3.0.1 introduces equal Java and PHP Agent runtimes: the platform discovers each node's capabilities and assembles the console and AI tools accordingly. LeoAI combines AI-assisted decision making, multi-protocol communication, node operations, and team collaboration in a built-in web interface.
+LeoAI is a post-exploitation management platform designed for red team operators and security research workflows. It supports Java and PHP Agent runtimes and shows the console features and AI tools available for each node. The built-in web interface brings together AI assistance, multi-protocol communication, node operations, and team collaboration.
 
 <img src="docs/images/screenshot-dashboard.png" alt="Dashboard Screenshot" width="800" />
 
@@ -23,14 +23,11 @@ LeoAI is a post-exploitation management platform designed for red team operators
 </div>
 
 > **Node naming**: execution nodes use Agent / AgentNode; AI interfaces use NodeAiAgent / PlatformAiAgent.
->
-> **Development baseline**: this version is not officially released. Only the current `schema.sql` is maintained; no old-database migrations are bundled. Use a fresh database path or data directory after schema changes. Startup does not delete existing databases or VFS files.
 
 ---
 
 ## Table of Contents
 
-- [v3.0.1 Highlights](#v301-highlights)
 - [Java/PHP Dual Runtime](#javaphp-dual-runtime)
 - [Features](#features)
 - [Tech Stack](#tech-stack)
@@ -44,23 +41,6 @@ LeoAI is a post-exploitation management platform designed for red team operators
 - [Security Recommendations](#security-recommendations)
 - [Disclaimer](#disclaimer)
 - [License](#license)
-
----
-
-## v3.0.1 Highlights
-
-The current v3.0.1 development baseline spans runtimes, components, platform services, the web console, and deployment. It unifies Agent terminology and maintains only the current database structure.
-
-| Area | What changed in v3.0.1 |
-|------|-------------------------|
-| **PHP Agent** | Adds a PHP 5.6+ single-file entry point, HTTP RPC, on-demand Components, and runtime capability registration for commands, files, terminals, databases, networking, tunnels, and core system administration |
-| **Dual-runtime architecture** | Java and PHP use the same `AgentRuntimeModule` SPI, Capability contracts, and RPC response protocol; upper layers depend on capabilities rather than a concrete runtime |
-| **Component reliability** | Java/PHP Components now use bounded tasks, TTLs, resource deregistration, cache limits, and unified lifecycle cleanup; Java artifacts also remove redundant debug metadata and constants |
-| **Console and AI** | Agent routing, plugins, file transfer, SQL, proxies, background tasks, and AI SSE use shared service boundaries; the UI exposes features from each node's Runtime Profile |
-| **Database baseline** | `schema.sql` creates the current structure directly; `data.sql` idempotently seeds base configuration, while web setup creates the administrator and its team in one transaction |
-| **Release packaging** | Maven modules, frontend assets, Docker configuration, and artifacts use version `3.0.1`; the release artifact is `LeoAi-3.0.1.jar` and a fresh deployment sets its administrator password through web setup |
-
-> **Installation baseline:** v3.0.1 is distributed as a fresh installation. Use a new data directory for the official release; database files, Component caches, and generated artifacts from development builds are not upgrade inputs.
 
 ---
 
@@ -264,20 +244,20 @@ Team audit statistics use the team recorded when each log entry was written. Mov
 
 ### Step 1: Get the JAR
 
-> Validate this development version as a fresh installation. Use a new working directory or SQLite path; startup creates the current schema directly without adding columns to old databases or migrating them.
+> For a fresh installation, use an empty working directory or a new SQLite database path. LeoAI initializes new databases but does not migrate existing ones automatically.
 >
-> Historical databases, old configuration packages, and old session caches are incompatible. [Back up your data and keys](#backup-and-restore) before redeployment, deploy matching frontend and backend versions, and recreate node configurations. Rebuild node scripts, plugins referencing old Java package names, and cached artifacts. For rollback, restore the old version together with its matching data directory.
+> Before redeploying, [back up your data and keys](#backup-and-restore) and check the release notes for compatibility requirements. To roll back, restore the previous application and its matching data directory together.
 >
-> For Docker, use a fresh persistent data volume or data directory. Restarting or rebuilding a container still reuses its existing data volume and does not rebuild the database.
+> For a fresh Docker installation, use an empty data volume or directory. Restarting or rebuilding a container does not replace its existing data volume.
 
-If the matching JAR is available in [Releases](https://github.com/cha0upup/LeoAI/releases), download it there. Otherwise, see [Build and Verify from Source](#build-and-verify-from-source). The following examples use `LeoAi-3.0.1.jar`.
+Download the JAR from [Releases](https://github.com/cha0upup/LeoAI/releases) or [build it from source](#build-and-verify-from-source). The examples use `LeoAi.jar` as a placeholder for the actual filename.
 
 ### Step 2: Launch
 
 A fresh database seeds system defaults and the built-in model capability catalog, but no accounts or passwords. On the first visit, the web initialization wizard creates the administrator and built-in team. Installations already using the current schema retain their login flow and credentials.
 
 ```bash
-java --add-opens java.base/java.lang=ALL-UNNAMED -jar LeoAi-3.0.1.jar
+java --add-opens java.base/java.lang=ALL-UNNAMED -jar LeoAi.jar
 ```
 
 > The `--add-opens java.base/java.lang=ALL-UNNAMED` flag is **required** — it grants the necessary internal Java module access.
@@ -452,7 +432,7 @@ From the backend repository root, package the application with **JDK 17** and th
 ./mvnw -pl web -am -DskipTests package
 ```
 
-The JAR is written to `web/target/LeoAi-3.0.1.jar` and uses the frontend assets already bundled in the backend repository. If you change the frontend source, rebuild and synchronize the assets before verifying the package.
+The build writes `LeoAi-*.jar` to `web/target/` and uses the frontend assets already bundled in the backend repository. If you change the frontend source, rebuild and synchronize the assets before verifying the package.
 
 For full verification, check out the matching frontend into `../LeoVueAi` or pass its actual path. Use the Node.js version in its `.nvmrc`, and have Python 3 and JDK 8 available for component checks (set `JAVA8_HOME` if needed). To run the PHP integration tests, install PHP CLI and `pdo_sqlite`.
 
@@ -472,7 +452,7 @@ The default port is `8082`. Override it via a startup argument:
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar \
-  LeoAi-3.0.1.jar --server.port=9090
+  LeoAi.jar --server.port=9090
 ```
 
 ### Changing the Database Location
@@ -481,7 +461,7 @@ The default database file is `data.db` in the working directory:
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar \
-  LeoAi-3.0.1.jar \
+  LeoAi.jar \
   --spring.datasource.url=jdbc:sqlite:/path/to/data.db
 ```
 
@@ -559,7 +539,7 @@ spring.datasource.url=jdbc:sqlite:data.db
 The `--add-opens` flag is mandatory and cannot be omitted:
 
 ```bash
-java --add-opens java.base/java.lang=ALL-UNNAMED -jar LeoAi-3.0.1.jar
+java --add-opens java.base/java.lang=ALL-UNNAMED -jar LeoAi.jar
 ```
 
 ---

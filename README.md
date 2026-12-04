@@ -14,7 +14,7 @@
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.13-brightgreen)](https://spring.io/projects/spring-boot)
 [![LangChain4j](https://img.shields.io/badge/LangChain4j-1.23.0-purple)](https://github.com/langchain4j/langchain4j)
 
-LeoAI 面向获得合法授权的红队与安全研究场景，将主机资产、Agent 操作控制台、平台级 AI、节点级 AI 副驾和团队协作整合在同一套 Web 工作台中。v3.0.1 引入平等的 Java/PHP Agent 双运行时，平台根据节点能力动态装配控制台与 AI 工具；平台 AI 可以将任务委派给指定 Node AI，节点 AI 则在当前会话上下文中调用工具、持续回传执行过程并沉淀侦察结果。
+LeoAI 面向获得合法授权的红队与安全研究场景，将主机资产、Agent 操作控制台、平台级 AI、节点级 AI 副驾和团队协作整合在同一套 Web 工作台中。平台支持 Java 和 PHP 两种 Agent 运行时，并根据节点能力展示可用的控制台功能和 AI 工具。
 
 <img src="docs/images/screenshot-dashboard.png" alt="主界面截图" width="800" />
 
@@ -23,14 +23,11 @@ LeoAI 面向获得合法授权的红队与安全研究场景，将主机资产�
 </div>
 
 > **节点命名**：执行节点统一使用 Agent / AgentNode，AI 智能体使用 NodeAiAgent / PlatformAiAgent。
->
-> **开发基线**：当前版本尚未正式发布，只维护当前 `schema.sql`，不附带旧库迁移。数据库结构调整后，请使用新的数据库路径或数据目录进行开发验证；启动过程不删除现有数据库或 VFS 文件。
 
 ---
 
 ## 目录
 
-- [v3.0.1 版本亮点](#v301-版本亮点)
 - [Java/PHP 双运行时](#javaphp-双运行时)
 - [功能特性](#功能特性)
 - [工作方式](#工作方式)
@@ -45,23 +42,6 @@ LeoAI 面向获得合法授权的红队与安全研究场景，将主机资产�
 - [安全建议](#安全建议)
 - [免责声明](#免责声明)
 - [License](#license)
-
----
-
-## v3.0.1 版本亮点
-
-v3.0.1 当前开发基线覆盖运行时、组件、平台服务、Web 控制台和部署方式，统一 Agent 语义命名，数据库仅维护当前结构。
-
-| 方向 | v3.0.1 主要变化 |
-|------|----------------|
-| **PHP Agent** | 新增 PHP 5.6+ 单文件入口、HTTP RPC、按需 Component 与运行时能力注册；覆盖命令、文件、终端、数据库、网络、代理隧道和基础系统管理 |
-| **双运行时架构** | Java 与 PHP 通过同一 `AgentRuntimeModule` SPI、Capability 契约和 RPC 响应协议接入，上层服务按能力工作，而非绑定具体运行时 |
-| **Component 稳定性** | Java/PHP Component 加入有界任务、TTL、资源注销、缓存上限和生命周期清理；Java 构建产物同步精简调试元数据与冗余常量 |
-| **控制台与 AI** | Agent 路由、插件、文件传输、SQL、代理、后台任务和 AI SSE 统一到共享服务边界；界面按 Runtime Profile 展示可用功能 |
-| **数据库基线** | `schema.sql` 直接建立当前结构，`data.sql` 幂等补齐基础配置；管理员及其团队由 Web 初始化页面事务创建 |
-| **发布与部署** | Maven 模块、前端、Docker 和制品统一使用 `3.0.1`；正式制品为 `LeoAi-3.0.1.jar`，首次部署通过 Web 页面设置管理员密码 |
-
-> **安装基线**：v3.0.1 按全新安装发布。部署正式版本时请使用新的数据目录；旧测试版本的数据文件、Component 缓存和生成制品不作为升级输入。
 
 ---
 
@@ -316,20 +296,20 @@ Class 产物；界面展示各文件大小，服务端同时返回 SHA-256 摘�
 
 ### 第一步：获取 JAR
 
-> 当前版本按全新部署验证。使用新的运行目录或 SQLite 路径启动，系统直接创建当前表结构，不执行旧库补列或迁移。
+> 首次部署时，请使用空的运行目录或新的 SQLite 数据库路径。系统会初始化新数据库，不会自动迁移已有数据库。
 >
-> 历史数据库、旧配置包及旧会话缓存不兼容。重新部署前先[备份数据与密钥](#备份与恢复)，同步部署当前前后端，并重新创建节点配置；节点脚本、引用旧 Java 包名的插件及缓存制品需要重新构建。回滚时同时恢复旧版本和对应数据目录。
+> 重新部署前先[备份数据与密钥](#备份与恢复)，并查看发布说明中的兼容性要求。回滚时请同时恢复原来的程序和对应的数据目录。
 >
-> Docker 部署请使用新的持久化数据卷或数据目录。仅重启、重新构建容器仍会复用旧数据卷，不会重建数据库。
+> Docker 首次部署时请使用空的数据卷或数据目录。重启或重新构建容器不会更换现有数据卷。
 
-若 [Releases](https://github.com/cha0upup/LeoAI/releases) 已提供对应版本，可直接下载 JAR。尚无对应制品时，请参照[源码构建与验证](#源码构建与验证)。下文以 `LeoAi-3.0.1.jar` 为例。
+从 [Releases](https://github.com/cha0upup/LeoAI/releases) 下载 JAR，或参照[源码构建与验证](#源码构建与验证)自行打包。下文统一用 `LeoAi.jar` 表示实际的 JAR 文件，运行时请替换为实际文件名。
 
 ### 第二步：启动
 
 新库预置系统默认配置和内置模型能力目录，不预置账号或密码。首次访问 Web 页面时，由初始化向导创建管理员及内置团队。使用当前结构且已有账号的部署保持原登录流程和凭据。
 
 ```bash
-java --add-opens java.base/java.lang=ALL-UNNAMED -jar LeoAi-3.0.1.jar
+java --add-opens java.base/java.lang=ALL-UNNAMED -jar LeoAi.jar
 ```
 
 > `--add-opens java.base/java.lang=ALL-UNNAMED` 参数**不可省略**，用于开放 Java 模块系统内部访问权限。
@@ -506,7 +486,7 @@ LEOAI_PORT=9090 docker compose up -d
 ./mvnw -pl web -am -DskipTests package
 ```
 
-制品位于 `web/target/LeoAi-3.0.1.jar`，使用后端仓库已同步的前端静态资源。修改前端源码后，应先构建并同步产物，再验证打包结果。
+构建生成的 `LeoAi-*.jar` 位于 `web/target/`，使用后端仓库已同步的前端静态资源。修改前端源码后，应先构建并同步产物，再验证打包结果。
 
 全量验证需要另行检出匹配的前端源码到 `../LeoVueAi`（或传入实际位置）、按前端 `.nvmrc` 配置 Node.js，并准备 Python 3 和用于组件检查的 JDK 8（可用 `JAVA8_HOME` 指定）。若需运行 PHP 集成用例，还要安装 PHP CLI 和 `pdo_sqlite`。
 
@@ -526,7 +506,7 @@ python3 tools/verify_release.py --frontend ../LeoVueAi
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar \
-  LeoAi-3.0.1.jar --server.port=9090
+  LeoAi.jar --server.port=9090
 ```
 
 ### 修改数据库位置
@@ -535,7 +515,7 @@ java --add-opens java.base/java.lang=ALL-UNNAMED -jar \
 
 ```bash
 java --add-opens java.base/java.lang=ALL-UNNAMED -jar \
-  LeoAi-3.0.1.jar \
+  LeoAi.jar \
   --spring.datasource.url=jdbc:sqlite:/path/to/data.db
 ```
 
@@ -615,7 +595,7 @@ spring.datasource.url=jdbc:sqlite:data.db
 必须添加 `--add-opens` 参数，不可省略：
 
 ```bash
-java --add-opens java.base/java.lang=ALL-UNNAMED -jar LeoAi-3.0.1.jar
+java --add-opens java.base/java.lang=ALL-UNNAMED -jar LeoAi.jar
 ```
 
 ---
