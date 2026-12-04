@@ -9,13 +9,13 @@ import org.leo.web.application.agent.AgentCacheService;
 import org.leo.web.application.agent.AgentNodeLifecycleService;
 import org.leo.web.application.agent.ReconSummaryService;
 import org.leo.web.application.agent.SessionReportService;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.http.server.ServletServerHttpResponse;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -35,23 +35,31 @@ class ApiResponseStatusAdviceTest {
         assertEquals(mapper.readTree(expected), json.get("data"));
     }
 
-    @ParameterizedTest(name = "{1} returns {2} without changing the body")
+    @ParameterizedTest(name = "{1} changes HTTP status from {2} to {3} without changing the body")
     @MethodSource("responses")
-    void mirrorsEnvelopeStatusAndLeavesOtherBodiesUntouched(Object body, String path, HttpStatus expected) {
+    void mirrorsEnvelopeStatusAndLeavesOtherBodiesUntouched(Object body, String path, int initialStatus, int expected) {
         var servletResponse = new MockHttpServletResponse();
+        servletResponse.setStatus(initialStatus);
         var response = new ServletServerHttpResponse(servletResponse);
 
         Object result = advice.beforeBodyWrite(body, null, null, null,
                 new ServletServerHttpRequest(new MockHttpServletRequest("GET", path)), response);
 
         assertSame(body, result);
-        assertEquals(expected.value(), servletResponse.getStatus());
+        assertEquals(expected, servletResponse.getStatus());
     }
 
     private static Stream<Arguments> responses() {
         return Stream.of(
-                Arguments.of(ApiResponse.conflict("资源已存在"), "/test", HttpStatus.CONFLICT),
-                Arguments.of(new byte[]{1, 2, 3}, "/download", HttpStatus.OK));
+                Arguments.of(ApiResponse.conflict("资源已存在"), "/test", 200, 409),
+                Arguments.of(Map.of("code", 503L), "/test", 200, 503),
+                Arguments.of(Map.of("code", 599), "/test", 200, 599),
+                Arguments.of(Map.of("code", 99), "/test", 202, 202),
+                Arguments.of(Map.of("code", 600), "/test", 202, 202),
+                Arguments.of(Map.of("code", "404"), "/test", 202, 202),
+                Arguments.of(Map.of("data", "fixture"), "/test", 201, 201),
+                Arguments.of(null, "/test", 204, 204),
+                Arguments.of(new byte[]{1, 2, 3}, "/download", 206, 206));
     }
 
     private static Stream<Arguments> applicationResults() {

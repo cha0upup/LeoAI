@@ -8,6 +8,7 @@ public final class ApiResponse {
     private ApiResponse() {
     }
 
+    public static final String CODE_FIELD = "code";
     public static final int CODE_SUCCESS = 200;
     public static final int CODE_BAD_REQUEST = 400;
     public static final int CODE_UNAUTHORIZED = 401;
@@ -58,7 +59,7 @@ public final class ApiResponse {
 
     private static HashMap<String, Object> createResponse(int code, String message, Object data) {
         HashMap<String, Object> result = new HashMap<>();
-        result.put("code", code);
+        result.put(CODE_FIELD, code);
         result.put("msg", message);
         if (data != null) result.put("data", data);
         return result;
