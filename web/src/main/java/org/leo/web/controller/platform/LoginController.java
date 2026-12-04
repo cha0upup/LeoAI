@@ -31,6 +31,7 @@ import static org.leo.service.user.UserAccountPolicy.MAX_EMAIL_LENGTH;
 import static org.leo.service.user.UserAccountPolicy.MAX_PHONE_LENGTH;
 import static org.leo.service.user.UserAccountPolicy.MAX_USERNAME_LENGTH;
 import static org.leo.service.user.UserAccountPolicy.isEnabled;
+import static org.leo.web.security.PermissionService.SESSION_ATTR_USER;
 
 /**
  * 用户登录控制器。
@@ -42,7 +43,6 @@ public class LoginController {
 
     private static final Logger logger = LoggerFactory.getLogger(LoginController.class);
 
-    private static final String SESSION_ATTR_USER  = "user";
     private static final int MAX_REMARK_LENGTH = 500;
     private static final String ACCOUNT_CONFLICT_MESSAGE = "账号信息已变化，请刷新后重试";
     private static final Pattern EMAIL_PATTERN =

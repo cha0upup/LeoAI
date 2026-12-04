@@ -23,7 +23,8 @@ import static org.leo.service.user.UserAccountPolicy.isEnabled;
 @Service
 public class PermissionService {
 
-    private static final String SESSION_ATTR_USER = "user";
+    /** 会话仅保存账号快照；请求身份仍须按现有流程复核。 */
+    public static final String SESSION_ATTR_USER = "user";
     private static final String REQUEST_ATTR_VERIFIED_USER = PermissionService.class.getName() + ".verifiedUser";
 
     private record VerifiedUser(HttpSession session, User user, String userId, PermissionService verifier) {
@@ -58,8 +59,8 @@ public class PermissionService {
         }
         HttpSession session = request.getSession(false);
         if (session == null) return null;
-        Object cached = session.getAttribute(SESSION_ATTR_USER);
-        if (!(cached instanceof User user) || user.getUserId() == null) return null;
+        User user = readSessionUser(session);
+        if (user == null || user.getUserId() == null) return null;
         // 只复用当前请求已校验的对象；Session 替换、登出或身份变更后重新查库。
         Object verified = request.getAttribute(REQUEST_ATTR_VERIFIED_USER);
         if (verified instanceof VerifiedUser snapshot && snapshot.canReuse(this, session, user)) {
@@ -83,13 +84,16 @@ public class PermissionService {
         Object verified = request.getAttribute(REQUEST_ATTR_VERIFIED_USER);
         if (session == null || !(verified instanceof VerifiedUser snapshot)
                 || snapshot.session() != session
-                || !(session.getAttribute(SESSION_ATTR_USER) instanceof User current)
-                || !snapshot.hasIdentity(current)) {
+                || !snapshot.hasIdentity(readSessionUser(session))) {
             return null;
         }
         // 并发请求可能为同一会话刷新用户对象，仍需重新核对账号状态与凭据。
         PermissionService verifier = snapshot.verifier();
         return snapshot.hasIdentity(verifier.getCurrentUser(request)) ? verifier : null;
+    }
+
+    private static User readSessionUser(HttpSession session) {
+        return session.getAttribute(SESSION_ATTR_USER) instanceof User user ? user : null;
     }
 
     public User requireLogin(HttpServletRequest request) {

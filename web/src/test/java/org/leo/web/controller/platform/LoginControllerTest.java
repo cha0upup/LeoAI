@@ -17,6 +17,7 @@ import org.leo.web.security.PermissionService;
 import org.leo.web.security.LoginAttemptService;
 import org.leo.service.user.PasswordPolicy;
 import org.leo.service.user.SystemInitializationService;
+import org.leo.web.util.ControllerUtil;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.util.Map;
@@ -137,6 +138,7 @@ class LoginControllerTest {
 
         assertEquals(200, response.get("code"));
         assertSame(user, request.getSession(false).getAttribute("user"));
+        assertSame(user, ControllerUtil.getCurrentUser(request));
         verify(userService).recordSuccessfulLogin("user-1", user.getPassword());
         verify(loginAttemptService).recordSuccess("alice", "127.0.0.1");
         // MockHttpServletRequest supports session rotation just like the servlet container.
@@ -190,6 +192,7 @@ class LoginControllerTest {
         assertEquals(0, storedUser.getPasswordChangeRequired());
         assertFalse(previousSessionId.equals(request.getSession(false).getId()));
         assertSame(storedUser, request.getSession(false).getAttribute("user"));
+        assertSame(storedUser, ControllerUtil.getCurrentUser(request));
         assertTrue(PasswordUtil.verify("new-password", storedUser.getPassword()));
         verify(passwordPolicy).validate("new-password");
         verify(userService).updateUser(storedUser);

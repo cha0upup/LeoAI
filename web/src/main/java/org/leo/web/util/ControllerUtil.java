@@ -21,12 +21,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import static org.leo.web.security.PermissionService.SESSION_ATTR_USER;
+
 /** Shared HTTP argument, session and audit helpers. */
 public final class ControllerUtil {
     private ControllerUtil() {}
 
     private static final String PARAM_SESSION_ID = "sessionId";
-    private static final String SESSION_ATTR_USER = "user";
     private static final Set<String> GENERIC_AUDIT_SKIP_PARTS = Set.of(
             "_LIST", "_QUERY", "_PROGRESS", "_TASKS", "_STATUS", "_INFO",
             "_DETAIL", "_META", "_STATS", "_SUMMARY", "_POLL");
